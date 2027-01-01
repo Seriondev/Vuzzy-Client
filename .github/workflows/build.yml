@@ -1,4 +1,4 @@
-name: Vizy Client v1.0.1
+name: Vuzzy Client v1.1.0
 on:
   push:
   workflow_dispatch:
@@ -15,11 +15,11 @@ jobs:
           gradle-version: 8.14
       - name: Buat file project
         run: |
-          cat > 'build.gradle' <<'VIZY_EOF'
+          cat > 'build.gradle' <<'VUZZY_EOF'
           plugins { id 'fabric-loom' version '1.11-SNAPSHOT' }
-          version = '1.0.1'
+          version = '1.1.0'
           group = 'id.vizko'
-          base { archivesName = 'vizy-client' }
+          base { archivesName = 'vuzzy-client' }
           dependencies {
               minecraft 'com.mojang:minecraft:1.21.10'
               mappings loom.officialMojangMappings()
@@ -27,11 +27,11 @@ jobs:
               modImplementation 'net.fabricmc.fabric-api:fabric-api:0.138.3+1.21.10'
           }
           java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
-          VIZY_EOF
-          cat > 'gradle.properties' <<'VIZY_EOF'
+          VUZZY_EOF
+          cat > 'gradle.properties' <<'VUZZY_EOF'
           org.gradle.jvmargs=-Xmx3G
-          VIZY_EOF
-          cat > 'settings.gradle' <<'VIZY_EOF'
+          VUZZY_EOF
+          cat > 'settings.gradle' <<'VUZZY_EOF'
           pluginManagement {
               repositories {
                   maven { url = 'https://maven.fabricmc.net/' }
@@ -39,19 +39,19 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = 'vizy-client'
-          VIZY_EOF
-          mkdir -p 'src/main/java/id/vizko/vizy'
-          cat > 'src/main/java/id/vizko/vizy/AspectAccess.java' <<'VIZY_EOF'
-          package id.vizko.vizy;
+          rootProject.name = 'vuzzy-client'
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/AspectAccess.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
 
           public interface AspectAccess {
-              void vizy$apply();
+              void vuzzy$apply();
           }
-          VIZY_EOF
-          mkdir -p 'src/main/java/id/vizko/vizy'
-          cat > 'src/main/java/id/vizko/vizy/Bubbles.java' <<'VIZY_EOF'
-          package id.vizko.vizy;
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/Bubbles.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
 
           import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
           import net.minecraft.client.Camera;
@@ -70,7 +70,12 @@ jobs:
               public static float fov = 70;
               private record Bubble(String text, long time) {}
               private static final Map<UUID, Bubble> MAP = new HashMap<>();
-              private static final long LIFE = 6000;
+              private static long life() { return (long) (Config.I.bubbleTime * 1000); }
+
+              private static float back(float t) {
+                  float k = 2.2f * Config.I.bounce, u = t - 1;
+                  return 1 + (k + 1) * u * u * u + k * u * u;
+              }
 
               static void register() {
                   ClientReceiveMessageEvents.CHAT.register((msg, signed, sender, type, time) -> {
@@ -104,7 +109,7 @@ jobs:
                   Minecraft mc = Minecraft.getInstance();
                   if (!Config.I.bubble || mc.level == null || mc.player == null || MAP.isEmpty()) return;
                   long now = System.currentTimeMillis();
-                  MAP.values().removeIf(b -> now - b.time > LIFE);
+                  MAP.values().removeIf(b -> now - b.time > life());
 
                   Camera cam = mc.gameRenderer.getMainCamera();
                   Quaternionf inv = new Quaternionf(cam.rotation()).conjugate();
@@ -113,64 +118,151 @@ jobs:
 
                   for (AbstractClientPlayer p : mc.level.players()) {
                       Bubble b = MAP.get(p.getUUID());
-                      if (b == null || p.isInvisible() || p.distanceToSqr(mc.player) > 256) continue;
+                      if (b == null || p.isInvisible() || p.distanceToSqr(mc.player) > Config.I.bubbleRange * Config.I.bubbleRange) continue;
                       if (p == mc.player && !cam.isDetached()) continue;
 
-                      Vec3 head = p.getPosition(partial).add(0, p.getBbHeight() + 0.75, 0);
+                      Vec3 head = p.getPosition(partial).add(0, p.getBbHeight() + Config.I.bubbleY, 0);
                       Vec3 rel = head.subtract(cam.getPosition());
                       Vector3f v = new Vector3f((float) rel.x, (float) rel.y, (float) rel.z).rotate(inv);
                       if (v.z > -0.1f) continue;
-                      double sx = g.guiWidth() / 2.0 + v.x / -v.z * focal;
+                      double sx = g.guiWidth() / 2.0 + (v.x + Config.I.bubbleX) / -v.z * focal;
                       double sy = g.guiHeight() / 2.0 - v.y / -v.z * focal;
                       if (sx < 0 || sx > g.guiWidth() || sy < 0 || sy > g.guiHeight()) continue;
-                      if (p != mc.player && !mc.player.hasLineOfSight(p)) continue;
+                      if (p != mc.player && !Config.I.walls && !mc.player.hasLineOfSight(p)) continue;
 
                       List<FormattedCharSequence> lines = mc.font.split(Component.literal(b.text), 130);
                       if (lines.size() > 3) lines = lines.subList(0, 3);
                       int w = 0;
                       for (FormattedCharSequence l : lines) w = Math.max(w, mc.font.width(l));
                       long age = now - b.time;
-                      float a = Math.min(1f, Math.min(age / 150f, (LIFE - age) / 400f));
+                      float in = Math.min(1f, age / 350f);
+                      float outT = Math.min(1f, Math.max(0f, (life() - age) / 300f));
+                      float a = Math.min(1f, Math.min(age / 150f, outT * 1.5f));
+                      float pop = Math.max(0f, Math.min(back(in), back(outT))) * Config.I.bubbleScale;
+                      if (pop <= 0.02f) continue;
                       int h = lines.size() * 10 + 6;
-                      int x = (int) sx - w / 2 - 6, y = (int) sy - h;
-                      Draw.round(g, x, y, w + 12, h, 6, Draw.alpha(0xB0141620, a));
-                      int ty = y + 4;
+
+                      g.pose().pushMatrix();
+                      g.pose().translate((float) sx, (float) sy);
+                      g.pose().scale(pop, pop);
+                      Draw.round(g, -w / 2 - 6, -h, w + 12, h, 6, Draw.alpha(0xC0141620, a));
+                      Draw.round(g, -2, -1, 4, 4, 2, Draw.alpha(0xC0141620, a));
+                      int ty = -h + 4;
                       for (FormattedCharSequence l : lines) {
-                          g.drawString(mc.font, l, (int) sx - mc.font.width(l) / 2, ty, Draw.alpha(0xFFFFFFFF, a));
+                          g.drawString(mc.font, l, -mc.font.width(l) / 2, ty, Draw.alpha(0xFFFFFFFF, a));
                           ty += 10;
                       }
+                      g.pose().popMatrix();
                   }
               }
           }
-          VIZY_EOF
-          mkdir -p 'src/main/java/id/vizko/vizy'
-          cat > 'src/main/java/id/vizko/vizy/CapeTexture.java' <<'VIZY_EOF'
-          package id.vizko.vizy;
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/CapePhysics.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
+
+          import java.util.HashMap;
+          import java.util.Map;
+
+          // Tiap ruas cape punya pegas sendiri. Diam = tidak ada gaya = cape diam.
+          public final class CapePhysics {
+              public static final int N = 12;
+
+              public static final class Sim {
+                  public final float[] angle = new float[N];
+                  private final float[] vel = new float[N];
+                  private float time = Float.NaN, phase, energy;
+              }
+
+              private static final Map<Integer, Sim> SIMS = new HashMap<>();
+
+              public static Sim update(int id, float age, float lean, float flap) {
+                  if (SIMS.size() > 64) SIMS.clear();
+                  Sim s = SIMS.computeIfAbsent(id, k -> new Sim());
+                  float dt = Float.isNaN(s.time) ? 0 : Math.max(0, Math.min(3f, age - s.time));
+                  s.time = age;
+
+                  float move = Math.min(1f, (Math.max(0, lean) + Math.abs(flap) * 2f) / 60f);
+                  if (move < 0.03f) move = 0;
+                  float base = 4f + Math.max(0, lean) * 0.6f + flap;
+                  float softness = Config.I.soft;
+
+                  while (dt > 0) {
+                      float step = Math.min(0.25f, dt);
+                      dt -= step;
+                      s.energy += (move - s.energy) * Math.min(1f, 0.25f * step);
+                      if (s.energy < 0.01f) s.energy = 0;
+                      s.phase += step * s.energy * 0.9f;
+                      for (int i = 0; i < N; i++) {
+                          float t = (i + 1f) / N;
+                          float target = base * (0.7f + 0.3f * t)
+                                  + (float) Math.sin(s.phase - t * 4f) * 14f * t * s.energy * Config.I.wave;
+                          if (i > 0) target += (s.angle[i - 1] - target) * 0.35f;
+                          float stiff = 0.35f - 0.25f * softness * t;
+                          s.vel[i] += (target - s.angle[i]) * stiff * step;
+                          s.vel[i] *= (float) Math.pow(0.65f, step);
+                          s.angle[i] = Math.max(-5f, Math.min(130f, s.angle[i] + s.vel[i] * step));
+                      }
+                  }
+                  return s;
+              }
+          }
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/CapeTexture.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
 
           import com.mojang.blaze3d.platform.NativeImage;
           import net.minecraft.client.Minecraft;
           import net.minecraft.client.renderer.texture.DynamicTexture;
           import net.minecraft.resources.ResourceLocation;
 
+          // Cape dibuat langsung oleh kode: logo V + berlian
           public final class CapeTexture {
-              private static ResourceLocation id;
+              private static final ResourceLocation[] IDS = new ResourceLocation[2];
+              private static final float[][] V = {{.05f,.12f},{.30f,.12f},{.50f,.62f},{.70f,.12f},{.95f,.12f},{.60f,.92f},{.40f,.92f}};
+              private static final float[][] D = {{.5f,.04f},{.61f,.17f},{.5f,.30f},{.39f,.17f}};
+              private static final int K = 8;
 
-              public static ResourceLocation get() {
-                  if (id == null) {
-                      NativeImage img = new NativeImage(64, 32, true);
-                      for (int x = 0; x < 22; x++)
-                          for (int y = 0; y < 17; y++)
-                              img.setPixel(x, y, Draw.mix(0xFF6C8CFF, 0xFF2A1F5C, y / 16f));
-                      id = ResourceLocation.fromNamespaceAndPath("vizyclient", "cape");
-                      Minecraft.getInstance().getTextureManager().register(id, new DynamicTexture(() -> "vizy_cape", img));
+              public static ResourceLocation get(boolean black) {
+                  int i = black ? 1 : 0;
+                  if (IDS[i] == null) {
+                      int bg = black ? 0xFF0B0B0D : 0xFFF5F5F7;
+                      int fg = black ? 0xFFF5F5F7 : 0xFF0B0B0D;
+                      NativeImage img = new NativeImage(64 * K, 32 * K, true);
+                      for (int x = 0; x < 22 * K; x++)
+                          for (int y = 0; y < 17 * K; y++) img.setPixel(x, y, bg);
+                      int size = 9 * K, ox = K + K / 2, oy = K + (16 * K - size) / 2;
+                      for (int x = 0; x < size; x++) {
+                          for (int y = 0; y < size; y++) {
+                              int hit = 0;
+                              for (int sx = 0; sx < 3; sx++)
+                                  for (int sy = 0; sy < 3; sy++) {
+                                      float px = (x + (sx + 0.5f) / 3) / size, py = (y + (sy + 0.5f) / 3) / size;
+                                      if (inside(V, px, py) || inside(D, px, py)) hit++;
+                                  }
+                              if (hit > 0) img.setPixel(ox + x, oy + y, Draw.mix(bg, fg, hit / 9f));
+                          }
+                      }
+                      IDS[i] = ResourceLocation.fromNamespaceAndPath("vuzzyclient", "cape_" + i);
+                      Minecraft.getInstance().getTextureManager().register(IDS[i], new DynamicTexture(() -> "vuzzy_cape", img));
                   }
-                  return id;
+                  return IDS[i];
+              }
+
+              private static boolean inside(float[][] p, float x, float y) {
+                  boolean in = false;
+                  for (int a = 0, b = p.length - 1; a < p.length; b = a++) {
+                      if ((p[a][1] > y) != (p[b][1] > y)
+                              && x < (p[b][0] - p[a][0]) * (y - p[a][1]) / (p[b][1] - p[a][1]) + p[a][0]) in = !in;
+                  }
+                  return in;
               }
           }
-          VIZY_EOF
-          mkdir -p 'src/main/java/id/vizko/vizy'
-          cat > 'src/main/java/id/vizko/vizy/Config.java' <<'VIZY_EOF'
-          package id.vizko.vizy;
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/Config.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
 
           import com.google.gson.Gson;
           import net.fabricmc.loader.api.FabricLoader;
@@ -178,10 +270,14 @@ jobs:
           import java.nio.file.Path;
 
           public class Config {
-              public boolean bubble = true, ghost = true, cape = true, defaultCape = true, stretch = false;
-              public float opacity = 0.35f, wave = 1.0f, ratio = 4f / 3f;
+              public boolean bubble = true, ghost = true, cape = true, stretch = false;
+              public boolean glow = true, pulse = false, accountCape = false, capeBlack = false, walls = false;
+              public float opacity = 0.35f, glowPower = 0.8f, glowSize = 1.0f, glowColor = 0;
+              public float wave = 1.0f, soft = 0.5f, sway = 1.0f;
+              public float bubbleY = 0.75f, bubbleX = 0f, bubbleScale = 1f, bubbleTime = 6f, bubbleRange = 16f, bounce = 1f;
+              public float ratio = 4f / 3f;
 
-              private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("vizyclient.json");
+              private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("vuzzyclient.json");
               public static Config I = load();
 
               private static Config load() {
@@ -196,10 +292,10 @@ jobs:
                   try { Files.writeString(FILE, new Gson().toJson(I)); } catch (Exception ignored) {}
               }
           }
-          VIZY_EOF
-          mkdir -p 'src/main/java/id/vizko/vizy'
-          cat > 'src/main/java/id/vizko/vizy/Draw.java' <<'VIZY_EOF'
-          package id.vizko.vizy;
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/Draw.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
 
           import net.minecraft.client.gui.GuiGraphics;
 
@@ -229,73 +325,212 @@ jobs:
                   return out;
               }
           }
-          VIZY_EOF
-          mkdir -p 'src/main/java/id/vizko/vizy'
-          cat > 'src/main/java/id/vizko/vizy/MenuScreen.java' <<'VIZY_EOF'
-          package id.vizko.vizy;
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/GlowLayer.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
+
+          import com.mojang.blaze3d.vertex.PoseStack;
+          import com.mojang.blaze3d.vertex.VertexConsumer;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.model.PlayerModel;
+          import net.minecraft.client.model.geom.ModelPart;
+          import net.minecraft.client.renderer.RenderType;
+          import net.minecraft.client.renderer.SubmitNodeCollector;
+          import net.minecraft.client.renderer.entity.RenderLayerParent;
+          import net.minecraft.client.renderer.entity.layers.RenderLayer;
+          import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+          import net.minecraft.world.entity.player.PlayerModelType;
+
+          // Garis menyala di setiap sudut badan
+          public class GlowLayer extends RenderLayer<AvatarRenderState, PlayerModel> {
+              public static final int[] COLORS = {0xFFFFFF, 0x55CCFF, 0xB070FF, 0xFF66B0, 0x66FF99};
+
+              public GlowLayer(RenderLayerParent<AvatarRenderState, PlayerModel> parent) {
+                  super(parent);
+              }
+
+              @Override
+              public void submit(PoseStack pose, SubmitNodeCollector out, int light, AvatarRenderState state, float yaw, float pitch) {
+                  Minecraft mc = Minecraft.getInstance();
+                  if (!Config.I.ghost || !Config.I.glow || state.isInvisible || mc.player == null || state.id != mc.player.getId()) return;
+
+                  PlayerModel m = getParentModel();
+                  m.setupAnim(state);
+                  boolean slim = state.skin.model() == PlayerModelType.SLIM;
+                  float arm = slim ? 2f : 3f;
+                  part(pose, out, state, m.head, -4, -8, -4, 4, 0, 4);
+                  part(pose, out, state, m.body, -4, 0, -2, 4, 12, 2);
+                  part(pose, out, state, m.rightArm, -arm, -2, -2, 1, 10, 2);
+                  part(pose, out, state, m.leftArm, -1, -2, -2, arm, 10, 2);
+                  part(pose, out, state, m.rightLeg, -2, 0, -2, 2, 12, 2);
+                  part(pose, out, state, m.leftLeg, -2, 0, -2, 2, 12, 2);
+              }
+
+              private void part(PoseStack pose, SubmitNodeCollector out, AvatarRenderState state, ModelPart part,
+                                float x0, float y0, float z0, float x1, float y1, float z1) {
+                  int rgb = COLORS[Math.max(0, Math.min(COLORS.length - 1, (int) Config.I.glowColor))];
+                  float power = Config.I.glowPower;
+                  if (Config.I.pulse) power *= 0.65f + 0.35f * (float) Math.sin(state.ageInTicks * 0.15f);
+                  final int core = ((int) (power * 220) << 24) | rgb;
+                  final int halo = ((int) (power * 55) << 24) | rgb;
+                  final float t = 0.12f * Config.I.glowSize, g = 0.3f;
+
+                  pose.pushPose();
+                  part.translateAndRotate(pose);
+                  out.submitCustomGeometry(pose, RenderType.lightning(), (p, vc) -> {
+                      float[] xs = {x0 - g, x1 + g}, ys = {y0 - g, y1 + g}, zs = {z0 - g, z1 + g};
+                      for (int a = 0; a < 2; a++)
+                          for (int b = 0; b < 2; b++) {
+                              edge(vc, p, xs[0], ys[a], zs[b], xs[1], ys[a], zs[b], t, core, halo);
+                              edge(vc, p, xs[a], ys[0], zs[b], xs[a], ys[1], zs[b], t, core, halo);
+                              edge(vc, p, xs[a], ys[b], zs[0], xs[a], ys[b], zs[1], t, core, halo);
+                          }
+                  });
+                  pose.popPose();
+              }
+
+              private static void edge(VertexConsumer vc, PoseStack.Pose p, float x0, float y0, float z0,
+                                       float x1, float y1, float z1, float t, int core, int halo) {
+                  box(vc, p, x0 - t, y0 - t, z0 - t, x1 + t, y1 + t, z1 + t, core);
+                  float h = t * 3f;
+                  box(vc, p, x0 - h, y0 - h, z0 - h, x1 + h, y1 + h, z1 + h, halo);
+              }
+
+              private static void box(VertexConsumer vc, PoseStack.Pose p, float x0, float y0, float z0,
+                                      float x1, float y1, float z1, int c) {
+                  quad(vc, p, c, x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0);
+                  quad(vc, p, c, x1, y0, z1, x1, y1, z1, x0, y1, z1, x0, y0, z1);
+                  quad(vc, p, c, x0, y0, z1, x0, y1, z1, x0, y1, z0, x0, y0, z0);
+                  quad(vc, p, c, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1);
+                  quad(vc, p, c, x0, y0, z1, x0, y0, z0, x1, y0, z0, x1, y0, z1);
+                  quad(vc, p, c, x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0);
+              }
+
+              private static void quad(VertexConsumer vc, PoseStack.Pose p, int c, float... v) {
+                  for (int i = 0; i < 12; i += 3) vc.addVertex(p, v[i] / 16f, v[i + 1] / 16f, v[i + 2] / 16f).setColor(c);
+              }
+          }
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/MenuScreen.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
 
           import net.minecraft.client.gui.GuiGraphics;
           import net.minecraft.client.gui.screens.Screen;
           import net.minecraft.client.input.MouseButtonEvent;
           import net.minecraft.network.chat.Component;
+          import net.minecraft.resources.ResourceLocation;
           import net.minecraft.util.Mth;
           import java.util.ArrayList;
           import java.util.List;
           import java.util.function.*;
 
           public class MenuScreen extends Screen {
-              private static final int W = 250, ROW = 17;
-              private static final float[] RATIOS = {1f, 5f / 4f, 4f / 3f, 16f / 10f, 16f / 9f, 21f / 9f};
-              private static final String[] NAMES = {"1:1", "5:4", "4:3", "16:10", "16:9", "21:9"};
+              private static final int W = 270, ROW = 18, HEAD = 32;
+              private static final int ACCENT = 0xFF6C8CFF;
+
+              private enum Kind { FEATURE, TOGGLE, SLIDER, CHOICE }
+
+              private static class Row {
+                  Kind kind; String name; int page;
+                  BooleanSupplier get; Consumer<Boolean> set; float anim;
+                  Supplier<Float> val; Consumer<Float> setVal; float min, max;
+                  String[] options; IntSupplier sel; IntConsumer pick;
+                  Runnable release;
+              }
 
               private final Screen parent;
               private final List<Row> rows = new ArrayList<>();
+              private int page = 0;
               private Row dragging;
-              private float open = 0;
+              private float open = 0, slide = 1;
               private long last = System.nanoTime();
-              private int left, top, height0;
-
-              private static class Row {
-                  String name;
-                  BooleanSupplier get; Consumer<Boolean> set; float anim;
-                  Supplier<Float> val; Consumer<Float> setVal; float min, max;
-                  boolean presets;
-                  boolean slider() { return val != null; }
-              }
 
               public MenuScreen(Screen parent) {
-                  super(Component.literal("Vizy Client"));
+                  super(Component.literal("Vuzzy Client"));
                   this.parent = parent;
+                  build();
+              }
+
+              private void build() {
+                  rows.clear();
                   Config c = Config.I;
-                  toggle("Bubble Chat", () -> c.bubble, v -> c.bubble = v);
-                  toggle("Skin Transparan", () -> c.ghost, v -> c.ghost = v);
-                  slider("Opacity Skin", 0.1f, 1f, () -> c.opacity, v -> c.opacity = v);
-                  toggle("Wavey Cape", () -> c.cape, v -> c.cape = v);
-                  toggle("Cape Vizy (kalau tak punya)", () -> c.defaultCape, v -> c.defaultCape = v);
-                  slider("Kekuatan Gelombang", 0f, 2f, () -> c.wave, v -> c.wave = v);
-                  toggle("Aspect Ratio (Gepeng)", () -> c.stretch, v -> { c.stretch = v; applyRatio(); });
-                  Row p = new Row(); p.presets = true; rows.add(p);
-                  slider("Rasio", 0.8f, 2.4f, () -> c.ratio, v -> c.ratio = v);
+                  if (page == 0) {
+                      feature("Bubble Chat", 1, () -> c.bubble, v -> c.bubble = v);
+                      feature("Skin Transparan", 2, () -> c.ghost, v -> c.ghost = v);
+                      feature("Wavey Cape", 3, () -> c.cape, v -> c.cape = v);
+                      feature("Aspect Ratio", 4, () -> c.stretch, v -> { c.stretch = v; applyRatio(); });
+                  } else if (page == 1) {
+                      slider("Tinggi posisi", -0.5f, 2f, () -> c.bubbleY, v -> c.bubbleY = v);
+                      slider("Geser kiri/kanan", -2f, 2f, () -> c.bubbleX, v -> c.bubbleX = v);
+                      slider("Ukuran", 0.5f, 2f, () -> c.bubbleScale, v -> c.bubbleScale = v);
+                      slider("Lama tampil (detik)", 2f, 15f, () -> c.bubbleTime, v -> c.bubbleTime = v);
+                      slider("Radius (blok)", 4f, 32f, () -> c.bubbleRange, v -> c.bubbleRange = v);
+                      slider("Pantulan bouncy", 0f, 2f, () -> c.bounce, v -> c.bounce = v);
+                      toggle("Tembus tembok", () -> c.walls, v -> c.walls = v);
+                  } else if (page == 2) {
+                      slider("Opacity skin", 0.1f, 1f, () -> c.opacity, v -> c.opacity = v);
+                      toggle("Garis glow", () -> c.glow, v -> c.glow = v);
+                      slider("Terang glow", 0.1f, 1f, () -> c.glowPower, v -> c.glowPower = v);
+                      slider("Tebal garis", 0.4f, 2.5f, () -> c.glowSize, v -> c.glowSize = v);
+                      choice(new String[]{"Putih", "Biru", "Ungu", "Pink", "Hijau"}, () -> (int) c.glowColor, i -> c.glowColor = i);
+                      toggle("Glow berdenyut", () -> c.pulse, v -> c.pulse = v);
+                  } else if (page == 3) {
+                      choice(new String[]{"Putih", "Hitam"}, () -> c.capeBlack ? 1 : 0, i -> c.capeBlack = i == 1);
+                      toggle("Pakai cape akun", () -> c.accountCape, v -> c.accountCape = v);
+                      slider("Kekuatan gelombang", 0f, 2f, () -> c.wave, v -> c.wave = v);
+                      slider("Kelenturan", 0f, 1f, () -> c.soft, v -> c.soft = v);
+                      slider("Ayunan samping", 0f, 2f, () -> c.sway, v -> c.sway = v);
+                  } else {
+                      float[] r = {1f, 5f / 4f, 4f / 3f, 16f / 10f, 16f / 9f, 21f / 9f};
+                      choice(new String[]{"1:1", "5:4", "4:3", "16:10", "16:9", "21:9"}, () -> {
+                          for (int i = 0; i < r.length; i++) if (Math.abs(c.ratio - r[i]) < 0.01f) return i;
+                          return -1;
+                      }, i -> { c.ratio = r[i]; c.stretch = true; applyRatio(); });
+                      slider("Rasio manual", 0.8f, 2.4f, () -> c.ratio, v -> c.ratio = v);
+                      rows.get(rows.size() - 1).release = this::applyRatio;
+                  }
+              }
+
+              private Row add(Kind k, String name) {
+                  Row r = new Row(); r.kind = k; r.name = name; rows.add(r); return r;
               }
 
               private void toggle(String n, BooleanSupplier get, Consumer<Boolean> set) {
-                  Row r = new Row(); r.name = n; r.get = get; r.set = set; r.anim = get.getAsBoolean() ? 1 : 0; rows.add(r);
+                  Row r = add(Kind.TOGGLE, n); r.get = get; r.set = set; r.anim = get.getAsBoolean() ? 1 : 0;
+              }
+
+              private void feature(String n, int page, BooleanSupplier get, Consumer<Boolean> set) {
+                  toggle(n, get, set);
+                  Row r = rows.get(rows.size() - 1); r.kind = Kind.FEATURE; r.page = page;
               }
 
               private void slider(String n, float min, float max, Supplier<Float> val, Consumer<Float> set) {
-                  Row r = new Row(); r.name = n; r.min = min; r.max = max; r.val = val; r.setVal = set; rows.add(r);
+                  Row r = add(Kind.SLIDER, n); r.min = min; r.max = max; r.val = val; r.setVal = set;
               }
+
+              private void choice(String[] options, IntSupplier sel, IntConsumer pick) {
+                  Row r = add(Kind.CHOICE, ""); r.options = options; r.sel = sel; r.pick = pick;
+              }
+
+              private void go(int p) { page = p; slide = 0; dragging = null; build(); }
 
               private void applyRatio() {
-                  ((AspectAccess) (Object) minecraft.getWindow()).vizy$apply();
+                  ((AspectAccess) (Object) minecraft.getWindow()).vuzzy$apply();
               }
 
-              private float scale() {
-                  return Math.min(1f, (height - 8f) / (28 + rows.size() * ROW + 6));
-              }
+              private int panelHeight() { return HEAD + rows.size() * ROW + 18; }
+              private int left() { return (width - W) / 2; }
+              private int top() { return (height - panelHeight()) / 2; }
+              private float scale() { return Math.min(1f, (height - 8f) / panelHeight()); }
+              private double localX(double x) { return (x - width / 2.0) / scale() + width / 2.0; }
+              private double localY(double y) { return (y - height / 2.0) / scale() + height / 2.0; }
 
               @Override
               public void renderBackground(GuiGraphics g, int mx, int my, float dt) {
+                  // Di menu utama tidak ada dunia, jadi gambar panorama dulu lalu diblur
+                  if (minecraft.level == null) renderPanorama(g, dt);
                   renderBlurredBackground(g);
                   g.fill(0, 0, width, height, 0x30000000);
               }
@@ -305,68 +540,81 @@ jobs:
                   long now = System.nanoTime();
                   float step = Math.min(0.1f, (now - last) / 1e9f);
                   last = now;
-                  open = Mth.lerp(1 - (float) Math.exp(-14 * step), open, 1);
-                  height0 = 28 + rows.size() * ROW + 6;
-                  left = (width - W) / 2;
-                  top = (height - height0) / 2;
-                  float s = scale() * (0.92f + 0.08f * open);
+                  float ease = 1 - (float) Math.exp(-14 * step);
+                  open = Mth.lerp(ease, open, 1);
+                  slide = Mth.lerp(ease, slide, 1);
 
+                  int left = left(), top = top(), h = panelHeight();
+                  float s = scale() * (0.92f + 0.08f * open);
                   g.pose().pushMatrix();
                   g.pose().translate(width / 2f, height / 2f);
                   g.pose().scale(s, s);
                   g.pose().translate(-width / 2f, -height / 2f);
 
-                  Draw.round(g, left - 1, top - 1, W + 2, height0 + 2, 11, Draw.alpha(0x40FFFFFF, open));
-                  Draw.round(g, left, top, W, height0, 10, Draw.alpha(0xB0141620, open));
-                  g.drawString(font, "Vizy Client", left + 12, top + 10, Draw.alpha(0xFFFFFFFF, open));
+                  Draw.round(g, left - 1, top - 1, W + 2, h + 2, 13, Draw.alpha(0x38FFFFFF, open));
+                  Draw.round(g, left, top, W, h, 12, Draw.alpha(0xA6121420, open));
+                  String[] titles = {"Vuzzy Client", "Bubble Chat", "Skin Transparan", "Wavey Cape", "Aspect Ratio"};
+                  if (page == 0) {
+                      ResourceLocation logo = ResourceLocation.fromNamespaceAndPath("vuzzyclient", "icon.png");
+                      g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, logo, left + 10, top + 8, 0f, 0f, 16, 16, 16, 16);
+                  } else {
+                      Draw.round(g, left + 10, top + 8, 16, 16, 6, 0x40FFFFFF);
+                      g.drawCenteredString(font, "<", left + 18, top + 12, 0xFFFFFFFF);
+                  }
+                  g.drawString(font, titles[page], left + 32, top + 12, 0xFFFFFFFF);
 
-                  int y = top + 26;
+                  int y = top + HEAD;
+                  int off = Math.round((1 - slide) * 18);
                   for (Row r : rows) {
-                      if (r.presets) {
-                          for (int i = 0; i < RATIOS.length; i++) {
-                              int bx = left + 10 + i * 39;
-                              boolean sel = Math.abs(Config.I.ratio - RATIOS[i]) < 0.01f;
-                              Draw.round(g, bx, y + 1, 35, 13, 5, sel ? 0xE06C8CFF : 0x50FFFFFF);
-                              g.drawCenteredString(font, NAMES[i], bx + 17, y + 4, 0xFFFFFFFF);
+                      int x = left + off;
+                      boolean hover = localX(mx) >= left && localX(mx) <= left + W && localY(my) >= y && localY(my) < y + ROW;
+                      if (hover) Draw.round(g, left + 6, y, W - 12, ROW - 1, 6, 0x18FFFFFF);
+                      if (r.kind == Kind.CHOICE) {
+                          int cw = (W - 20) / r.options.length;
+                          for (int i = 0; i < r.options.length; i++) {
+                              int bx = x + 10 + i * cw;
+                              Draw.round(g, bx + 1, y + 2, cw - 3, 13, 6, r.sel.getAsInt() == i ? ACCENT : 0x38FFFFFF);
+                              g.drawCenteredString(font, r.options[i], bx + cw / 2, y + 5, 0xFFFFFFFF);
                           }
-                      } else if (r.slider()) {
-                          float t = (r.val.get() - r.min) / (r.max - r.min);
-                          g.drawString(font, r.name, left + 12, y + 4, 0xFFD5D8E6);
-                          Draw.round(g, left + 140, y + 6, 70, 4, 2, 0x60FFFFFF);
-                          Draw.round(g, left + 140, y + 6, Math.max(4, (int) (70 * t)), 4, 2, 0xFF6C8CFF);
-                          Draw.round(g, left + 136 + (int) (70 * t), y + 4, 8, 8, 4, 0xFFFFFFFF);
-                          g.drawString(font, String.format("%.2f", r.val.get()), left + 218, y + 4, 0xFFFFFFFF);
+                      } else if (r.kind == Kind.SLIDER) {
+                          float t = Mth.clamp((r.val.get() - r.min) / (r.max - r.min), 0f, 1f);
+                          g.drawString(font, r.name, x + 12, y + 5, 0xFFD5D8E6);
+                          Draw.round(g, x + 145, y + 7, 80, 4, 2, 0x50FFFFFF);
+                          Draw.round(g, x + 145, y + 7, Math.max(4, (int) (80 * t)), 4, 2, ACCENT);
+                          Draw.round(g, x + 141 + (int) (80 * t), y + 5, 8, 8, 4, 0xFFFFFFFF);
+                          g.drawString(font, String.format("%.1f", r.val.get()), x + 236, y + 5, 0xFFFFFFFF);
                       } else {
                           r.anim = Mth.lerp(1 - (float) Math.exp(-16 * step), r.anim, r.get.getAsBoolean() ? 1 : 0);
-                          g.drawString(font, r.name, left + 12, y + 4, 0xFFFFFFFF);
-                          Draw.round(g, left + W - 40, y + 2, 28, 13, 6, Draw.mix(0x70FFFFFF, 0xFF6C8CFF, r.anim));
-                          int kx = left + W - 38 + Math.round(15 * r.anim);
-                          Draw.round(g, kx, y + 4, 9, 9, 4, 0xFFFFFFFF);
+                          g.drawString(font, r.name, x + 12, y + 5, 0xFFFFFFFF);
+                          int sw = r.kind == Kind.FEATURE ? 58 : 40;
+                          Draw.round(g, x + W - sw, y + 2, 28, 13, 6, Draw.mix(0x60FFFFFF, ACCENT, r.anim));
+                          Draw.round(g, x + W - sw + 2 + Math.round(15 * r.anim), y + 4, 9, 9, 4, 0xFFFFFFFF);
+                          if (r.kind == Kind.FEATURE) g.drawString(font, ">", x + W - 20, y + 5, 0xFFAAB0C8);
                       }
                       y += ROW;
                   }
+                  g.drawCenteredString(font, page == 0 ? "Klik kanan nama fitur untuk setting" : "Klik kanan untuk kembali",
+                          left + W / 2, y + 4, 0x90FFFFFF);
                   g.pose().popMatrix();
               }
-
-              private double localX(double x) { return (x - width / 2.0) / scale() + width / 2.0; }
-              private double localY(double y) { return (y - height / 2.0) / scale() + height / 2.0; }
 
               @Override
               public boolean mouseClicked(MouseButtonEvent e, boolean dbl) {
                   double x = localX(e.x()), y = localY(e.y());
-                  if (e.button() != 0 || x < left || x > left + W) return false;
-                  int i = (int) Math.floor((y - (top + 26)) / ROW);
+                  int left = left(), top = top();
+                  if (x < left || x > left + W) return false;
+                  if (page != 0 && (e.button() == 1 || (y < top + HEAD && x < left + 34))) { go(0); return true; }
+                  int i = (int) Math.floor((y - (top + HEAD)) / ROW);
                   if (i < 0 || i >= rows.size()) return false;
                   Row r = rows.get(i);
-                  if (r.presets) {
-                      int n = (int) Math.floor((x - left - 10) / 39);
-                      if (n >= 0 && n < RATIOS.length) {
-                          Config.I.ratio = RATIOS[n];
-                          Config.I.stretch = true;
-                          applyRatio();
-                      }
-                  } else if (r.slider()) {
-                      if (x >= left + 134 && x <= left + 216) { dragging = r; drag(x); }
+                  if (r.kind == Kind.FEATURE && (e.button() == 1 || x > left + W - 28)) { go(r.page); return true; }
+                  if (e.button() != 0) return false;
+                  if (r.kind == Kind.CHOICE) {
+                      int cw = (W - 20) / r.options.length;
+                      int n = (int) Math.floor((x - left - 10) / cw);
+                      if (n >= 0 && n < r.options.length) r.pick.accept(n);
+                  } else if (r.kind == Kind.SLIDER) {
+                      if (x >= left + 138 && x <= left + 232) { dragging = r; drag(x); }
                   } else {
                       r.set.accept(!r.get.getAsBoolean());
                   }
@@ -374,7 +622,7 @@ jobs:
               }
 
               private void drag(double x) {
-                  float t = (float) Mth.clamp((x - left - 140) / 70.0, 0, 1);
+                  float t = (float) Mth.clamp((x - left() - 145) / 80.0, 0, 1);
                   dragging.setVal.accept(dragging.min + t * (dragging.max - dragging.min));
               }
 
@@ -387,7 +635,7 @@ jobs:
 
               @Override
               public boolean mouseReleased(MouseButtonEvent e) {
-                  if (dragging != null && dragging.name.equals("Rasio")) applyRatio();
+                  if (dragging != null && dragging.release != null) dragging.release.run();
                   dragging = null;
                   return true;
               }
@@ -401,13 +649,16 @@ jobs:
               @Override
               public boolean isPauseScreen() { return false; }
           }
-          VIZY_EOF
-          mkdir -p 'src/main/java/id/vizko/vizy'
-          cat > 'src/main/java/id/vizko/vizy/Vizy.java' <<'VIZY_EOF'
-          package id.vizko.vizy;
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/Vuzzy.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
 
           import com.mojang.blaze3d.platform.InputConstants;
           import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityFeatureRendererRegistrationCallback;
+          import net.minecraft.client.renderer.entity.RenderLayerParent;
+          import net.minecraft.client.renderer.entity.player.AvatarRenderer;
           import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
           import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
           import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -418,12 +669,12 @@ jobs:
           import net.minecraft.resources.ResourceLocation;
           import org.lwjgl.glfw.GLFW;
 
-          public class Vizy implements ClientModInitializer {
+          public class Vuzzy implements ClientModInitializer {
               @Override
               public void onInitializeClient() {
-                  KeyMapping.Category cat = KeyMapping.Category.register(ResourceLocation.fromNamespaceAndPath("vizyclient", "main"));
+                  KeyMapping.Category cat = KeyMapping.Category.register(ResourceLocation.fromNamespaceAndPath("vuzzyclient", "main"));
                   KeyMapping open = KeyBindingHelper.registerKeyBinding(new KeyMapping(
-                          "key.vizyclient.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, cat));
+                          "key.vuzzyclient.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, cat));
 
                   ClientTickEvents.END_CLIENT_TICK.register(mc -> {
                       while (open.consumeClick()) if (mc.screen == null) mc.setScreen(new MenuScreen(null));
@@ -437,19 +688,32 @@ jobs:
                       }
                   });
 
+                  LivingEntityFeatureRendererRegistrationCallback.EVENT.register((type, renderer, helper, context) -> {
+                      if (renderer instanceof AvatarRenderer<?> avatar) {
+                          register(helper, new GlowLayer((RenderLayerParent) avatar));
+                      }
+                  });
+
                   Bubbles.register();
-                  HudElementRegistry.addLast(ResourceLocation.fromNamespaceAndPath("vizyclient", "bubbles"), Bubbles::render);
+                  HudElementRegistry.addLast(ResourceLocation.fromNamespaceAndPath("vuzzyclient", "bubbles"), Bubbles::render);
+              }
+
+              @SuppressWarnings({"unchecked", "rawtypes"})
+              private static void register(LivingEntityFeatureRendererRegistrationCallback.RegistrationHelper helper, GlowLayer layer) {
+                  helper.register(layer);
               }
           }
-          VIZY_EOF
-          mkdir -p 'src/main/java/id/vizko/vizy/mixin'
-          cat > 'src/main/java/id/vizko/vizy/mixin/CapeLayerMixin.java' <<'VIZY_EOF'
-          package id.vizko.vizy.mixin;
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy/mixin'
+          cat > 'src/main/java/id/vizko/vuzzy/mixin/CapeLayerMixin.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy.mixin;
 
           import com.mojang.blaze3d.vertex.PoseStack;
           import com.mojang.blaze3d.vertex.VertexConsumer;
-          import id.vizko.vizy.CapeTexture;
-          import id.vizko.vizy.Config;
+          import com.mojang.math.Axis;
+          import id.vizko.vuzzy.CapePhysics;
+          import id.vizko.vuzzy.CapeTexture;
+          import id.vizko.vuzzy.Config;
           import net.minecraft.client.Minecraft;
           import net.minecraft.client.model.PlayerModel;
           import net.minecraft.client.renderer.RenderType;
@@ -473,36 +737,36 @@ jobs:
 
               @Inject(method = "submit(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;ILnet/minecraft/client/renderer/entity/state/AvatarRenderState;FF)V",
                       at = @At("HEAD"), cancellable = true)
-              private void vizy$cape(PoseStack pose, SubmitNodeCollector out, int light, AvatarRenderState state,
+              private void vuzzy$cape(PoseStack pose, SubmitNodeCollector out, int light, AvatarRenderState state,
                                      float yaw, float pitch, CallbackInfo ci) {
                   if (!Config.I.cape || state.isInvisible) return;
                   if (state.chestEquipment.is(Items.ELYTRA) || state.chestEquipment.has(DataComponents.GLIDER)) return;
 
                   Minecraft mc = Minecraft.getInstance();
+                  boolean self = mc.player != null && state.id == mc.player.getId();
                   ResourceLocation tex = null;
-                  if (state.showCape && state.skin.cape() != null) tex = state.skin.cape().texturePath();
-                  else if (Config.I.defaultCape && mc.player != null && state.id == mc.player.getId()) tex = CapeTexture.get();
+                  if (self && !Config.I.accountCape) tex = CapeTexture.get(Config.I.capeBlack);
+                  else if (state.showCape && state.skin.cape() != null) tex = state.skin.cape().texturePath();
                   if (tex == null) return;
                   ci.cancel();
 
-                  final float base = 6f + state.capeLean / 2f + state.capeFlap;
-                  final float time = state.ageInTicks;
-                  final float amp = (6f + Math.min(state.capeLean, 60f) * 0.15f) * Config.I.wave;
+                  final CapePhysics.Sim sim = CapePhysics.update(state.id, state.ageInTicks, state.capeLean, state.capeFlap);
+                  final float[] angle = sim.angle.clone();
 
                   pose.pushPose();
                   this.getParentModel().body.translateAndRotate(pose);
                   pose.translate(0f, 0f, 2.2f / 16f);
+                  pose.mulPose(Axis.ZP.rotationDegrees(state.capeLean2 * 0.4f * Config.I.sway));
                   out.submitCustomGeometry(pose, RenderType.entityCutoutNoCull(tex), (p, vc) -> {
-                      final int n = 16;
+                      final int n = CapePhysics.N;
                       float y = 0, z = 0;
                       for (int i = 0; i < n; i++) {
-                          float t = (i + 1f) / n;
-                          double a = Math.toRadians(base * (0.5f + 0.5f * t) + Math.sin(time * 0.25f - t * 4f) * amp * t);
+                          double a = Math.toRadians(angle[i]);
                           float ny = y + (float) Math.cos(a) / n;
                           float nz = z + (float) Math.sin(a) / n;
-                          float v0 = (1f + 16f * i / n) / 32f, v1 = (1f + 16f * t) / 32f;
-                          vizy$quad(vc, p, light, y, z + 0.04f, ny, nz + 0.04f, 1f / 64f, 11f / 64f, v0, v1, 1);
-                          vizy$quad(vc, p, light, y, z, ny, nz, 22f / 64f, 12f / 64f, v0, v1, -1);
+                          float v0 = (1f + 16f * i / n) / 32f, v1 = (1f + 16f * (i + 1) / n) / 32f;
+                          vuzzy$quad(vc, p, light, y, z + 0.04f, ny, nz + 0.04f, 1f / 64f, 11f / 64f, v0, v1, 1);
+                          vuzzy$quad(vc, p, light, y, z, ny, nz, 22f / 64f, 12f / 64f, v0, v1, -1);
                           y = ny;
                           z = nz;
                       }
@@ -510,27 +774,27 @@ jobs:
                   pose.popPose();
               }
 
-              private static void vizy$quad(VertexConsumer vc, PoseStack.Pose p, int light, float y0, float z0, float y1, float z1,
+              private static void vuzzy$quad(VertexConsumer vc, PoseStack.Pose p, int light, float y0, float z0, float y1, float z1,
                                             float u0, float u1, float v0, float v1, int normal) {
                   float w = 5f / 16f;
-                  vizy$vertex(vc, p, light, -w, y0, z0, u0, v0, normal);
-                  vizy$vertex(vc, p, light, -w, y1, z1, u0, v1, normal);
-                  vizy$vertex(vc, p, light, w, y1, z1, u1, v1, normal);
-                  vizy$vertex(vc, p, light, w, y0, z0, u1, v0, normal);
+                  vuzzy$vertex(vc, p, light, -w, y0, z0, u0, v0, normal);
+                  vuzzy$vertex(vc, p, light, -w, y1, z1, u0, v1, normal);
+                  vuzzy$vertex(vc, p, light, w, y1, z1, u1, v1, normal);
+                  vuzzy$vertex(vc, p, light, w, y0, z0, u1, v0, normal);
               }
 
-              private static void vizy$vertex(VertexConsumer vc, PoseStack.Pose p, int light, float x, float y, float z,
+              private static void vuzzy$vertex(VertexConsumer vc, PoseStack.Pose p, int light, float x, float y, float z,
                                               float u, float v, int normal) {
                   vc.addVertex(p, x, y, z).setColor(-1).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY)
                           .setLight(light).setNormal(p, 0f, 0f, normal);
               }
           }
-          VIZY_EOF
-          mkdir -p 'src/main/java/id/vizko/vizy/mixin'
-          cat > 'src/main/java/id/vizko/vizy/mixin/GameRendererMixin.java' <<'VIZY_EOF'
-          package id.vizko.vizy.mixin;
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy/mixin'
+          cat > 'src/main/java/id/vizko/vuzzy/mixin/GameRendererMixin.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy.mixin;
 
-          import id.vizko.vizy.Bubbles;
+          import id.vizko.vuzzy.Bubbles;
           import net.minecraft.client.Camera;
           import net.minecraft.client.renderer.GameRenderer;
           import org.spongepowered.asm.mixin.Mixin;
@@ -541,14 +805,14 @@ jobs:
           @Mixin(GameRenderer.class)
           public class GameRendererMixin {
               @Inject(method = "getFov", at = @At("RETURN"))
-              private void vizy$fov(Camera camera, float partial, boolean useSetting, CallbackInfoReturnable<Float> cir) {
+              private void vuzzy$fov(Camera camera, float partial, boolean useSetting, CallbackInfoReturnable<Float> cir) {
                   if (useSetting) Bubbles.fov = cir.getReturnValueF();
               }
           }
-          VIZY_EOF
-          mkdir -p 'src/main/java/id/vizko/vizy/mixin'
-          cat > 'src/main/java/id/vizko/vizy/mixin/GlCommandEncoderMixin.java' <<'VIZY_EOF'
-          package id.vizko.vizy.mixin;
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy/mixin'
+          cat > 'src/main/java/id/vizko/vuzzy/mixin/GlCommandEncoderMixin.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy.mixin;
 
           import net.minecraft.client.Minecraft;
           import org.lwjgl.glfw.GLFW;
@@ -559,7 +823,7 @@ jobs:
           // Saat frame ditampilkan, tarik ukuran tujuan sampai memenuhi layar asli
           @Mixin(targets = "com.mojang.blaze3d.opengl.GlCommandEncoder")
           public class GlCommandEncoderMixin {
-              private static int vizy$real(int index, int fallback) {
+              private static int vuzzy$real(int index, int fallback) {
                   int[] w = new int[1], h = new int[1];
                   GLFW.glfwGetFramebufferSize(Minecraft.getInstance().getWindow().handle(), w, h);
                   int v = index == 0 ? w[0] : h[0];
@@ -568,22 +832,22 @@ jobs:
 
               @ModifyArg(method = "presentTexture", index = 8, at = @At(value = "INVOKE",
                       target = "Lcom/mojang/blaze3d/opengl/DirectStateAccess;blitFrameBuffers(IIIIIIIIIIII)V"))
-              private int vizy$dstWidth(int width) {
-                  return vizy$real(0, width);
+              private int vuzzy$dstWidth(int width) {
+                  return vuzzy$real(0, width);
               }
 
               @ModifyArg(method = "presentTexture", index = 9, at = @At(value = "INVOKE",
                       target = "Lcom/mojang/blaze3d/opengl/DirectStateAccess;blitFrameBuffers(IIIIIIIIIIII)V"))
-              private int vizy$dstHeight(int height) {
-                  return vizy$real(1, height);
+              private int vuzzy$dstHeight(int height) {
+                  return vuzzy$real(1, height);
               }
           }
-          VIZY_EOF
-          mkdir -p 'src/main/java/id/vizko/vizy/mixin'
-          cat > 'src/main/java/id/vizko/vizy/mixin/LivingEntityRendererMixin.java' <<'VIZY_EOF'
-          package id.vizko.vizy.mixin;
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy/mixin'
+          cat > 'src/main/java/id/vizko/vuzzy/mixin/LivingEntityRendererMixin.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy.mixin;
 
-          import id.vizko.vizy.Config;
+          import id.vizko.vuzzy.Config;
           import net.minecraft.client.Minecraft;
           import net.minecraft.client.renderer.RenderType;
           import net.minecraft.client.renderer.entity.LivingEntityRenderer;
@@ -600,31 +864,31 @@ jobs:
           public abstract class LivingEntityRendererMixin {
               @Shadow public abstract ResourceLocation getTextureLocation(LivingEntityRenderState state);
 
-              private static boolean vizy$self(LivingEntityRenderState state) {
+              private static boolean vuzzy$self(LivingEntityRenderState state) {
                   Minecraft mc = Minecraft.getInstance();
                   return Config.I.ghost && mc.player != null && !state.isInvisible
                           && state instanceof AvatarRenderState a && a.id == mc.player.getId();
               }
 
               @Inject(method = "getRenderType", at = @At("HEAD"), cancellable = true)
-              private void vizy$type(LivingEntityRenderState state, boolean visible, boolean translucent, boolean glowing,
+              private void vuzzy$type(LivingEntityRenderState state, boolean visible, boolean translucent, boolean glowing,
                                      CallbackInfoReturnable<RenderType> cir) {
-                  if (vizy$self(state)) cir.setReturnValue(RenderType.entityTranslucent(getTextureLocation(state)));
+                  if (vuzzy$self(state)) cir.setReturnValue(RenderType.entityTranslucent(getTextureLocation(state)));
               }
 
               @Inject(method = "getModelTint", at = @At("HEAD"), cancellable = true)
-              private void vizy$tint(LivingEntityRenderState state, CallbackInfoReturnable<Integer> cir) {
-                  if (vizy$self(state)) cir.setReturnValue(((int) (Config.I.opacity * 255) << 24) | 0xFFFFFF);
+              private void vuzzy$tint(LivingEntityRenderState state, CallbackInfoReturnable<Integer> cir) {
+                  if (vuzzy$self(state)) cir.setReturnValue(((int) (Config.I.opacity * 255) << 24) | 0xFFFFFF);
               }
           }
-          VIZY_EOF
-          mkdir -p 'src/main/java/id/vizko/vizy/mixin'
-          cat > 'src/main/java/id/vizko/vizy/mixin/WindowMixin.java' <<'VIZY_EOF'
-          package id.vizko.vizy.mixin;
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy/mixin'
+          cat > 'src/main/java/id/vizko/vuzzy/mixin/WindowMixin.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy.mixin;
 
           import com.mojang.blaze3d.platform.Window;
-          import id.vizko.vizy.AspectAccess;
-          import id.vizko.vizy.Config;
+          import id.vizko.vuzzy.AspectAccess;
+          import id.vizko.vuzzy.Config;
           import net.minecraft.client.Minecraft;
           import org.lwjgl.glfw.GLFW;
           import org.spongepowered.asm.mixin.Mixin;
@@ -641,17 +905,17 @@ jobs:
               @Shadow private int framebufferHeight;
 
               @Override
-              public void vizy$apply() {
+              public void vuzzy$apply() {
                   int[] w = new int[1], h = new int[1];
                   GLFW.glfwGetFramebufferSize(((Window) (Object) this).handle(), w, h);
                   if (w[0] <= 0 || h[0] <= 0) return;
                   framebufferWidth = w[0];
                   framebufferHeight = h[0];
-                  vizy$shrink();
+                  vuzzy$shrink();
                   Minecraft.getInstance().resizeDisplay();
               }
 
-              private void vizy$shrink() {
+              private void vuzzy$shrink() {
                   if (!Config.I.stretch || framebufferWidth <= 0 || framebufferHeight <= 0) return;
                   float real = (float) framebufferWidth / framebufferHeight;
                   if (Config.I.ratio < real) framebufferWidth = Math.round(framebufferHeight * Config.I.ratio);
@@ -659,45 +923,48 @@ jobs:
               }
 
               @Inject(method = "refreshFramebufferSize", at = @At("TAIL"))
-              private void vizy$refresh(CallbackInfo ci) {
-                  vizy$shrink();
+              private void vuzzy$refresh(CallbackInfo ci) {
+                  vuzzy$shrink();
               }
 
               @Inject(method = "onFramebufferResize", at = @At("TAIL"))
-              private void vizy$resized(long handle, int width, int height, CallbackInfo ci) {
+              private void vuzzy$resized(long handle, int width, int height, CallbackInfo ci) {
                   if (Config.I.stretch && width > 0 && height > 0) {
-                      vizy$shrink();
+                      vuzzy$shrink();
                       Minecraft.getInstance().resizeDisplay();
                   }
               }
           }
-          VIZY_EOF
+          VUZZY_EOF
+          mkdir -p 'src/main/resources/assets/vuzzyclient'
+          echo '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' | base64 -d > 'src/main/resources/assets/vuzzyclient/icon.png'
           mkdir -p 'src/main/resources'
-          cat > 'src/main/resources/fabric.mod.json' <<'VIZY_EOF'
+          cat > 'src/main/resources/fabric.mod.json' <<'VUZZY_EOF'
           {
             "schemaVersion": 1,
-            "id": "vizyclient",
-            "version": "1.0.1",
-            "name": "Vizy Client",
+            "id": "vuzzyclient",
+            "version": "1.1.0",
+            "name": "Vuzzy Client",
             "environment": "client",
-            "entrypoints": { "client": ["id.vizko.vizy.Vizy"] },
-            "mixins": ["vizyclient.mixins.json"],
+            "icon": "assets/vuzzyclient/icon.png",
+            "entrypoints": { "client": ["id.vizko.vuzzy.Vuzzy"] },
+            "mixins": ["vuzzyclient.mixins.json"],
             "depends": { "minecraft": "1.21.10", "fabricloader": ">=0.17.0", "fabric-api": "*" }
           }
-          VIZY_EOF
+          VUZZY_EOF
           mkdir -p 'src/main/resources'
-          cat > 'src/main/resources/vizyclient.mixins.json' <<'VIZY_EOF'
+          cat > 'src/main/resources/vuzzyclient.mixins.json' <<'VUZZY_EOF'
           {
             "required": true,
-            "package": "id.vizko.vizy.mixin",
+            "package": "id.vizko.vuzzy.mixin",
             "compatibilityLevel": "JAVA_21",
             "client": ["WindowMixin", "GlCommandEncoderMixin", "GameRendererMixin", "LivingEntityRendererMixin", "CapeLayerMixin"],
             "injectors": { "defaultRequire": 0 }
           }
-          VIZY_EOF
+          VUZZY_EOF
       - name: Build
         run: gradle build --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: vizy-client-1.0.1
+          name: vuzzy-client-1.1.0
           path: build/libs/*.jar
