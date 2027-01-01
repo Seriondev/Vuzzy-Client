@@ -1,4 +1,4 @@
-name: Vuzzy Client v1.2.1
+name: Vuzzy Client v1.4.0 MC 1.21.10
 on:
   push:
   workflow_dispatch:
@@ -17,7 +17,7 @@ jobs:
         run: |
           cat > 'build.gradle' <<'VUZZY_EOF'
           plugins { id 'fabric-loom' version '1.11-SNAPSHOT' }
-          version = '1.2.1'
+          version = '1.4.0'
           group = 'id.vizko'
           base { archivesName = 'vuzzy-client' }
           dependencies {
@@ -138,8 +138,10 @@ jobs:
                       float in = Math.min(1f, age / 350f);
                       float outT = Math.min(1f, Math.max(0f, (life() - age) / 300f));
                       float a = Math.min(1f, Math.min(age / 150f, outT * 1.5f));
-                      float pop = Math.max(0f, Math.min(back(in), back(outT))) * Config.I.bubbleScale;
-                      if (pop <= 0.02f) continue;
+                      // Ukuran ikut perspektif seperti nametag: jauh = kecil, di-zoom = ikut membesar
+                      float world = (float) (focal * 0.025 / Math.max(2.5f, -v.z));
+                      float pop = Math.max(0f, Math.min(back(in), back(outT))) * Config.I.bubbleScale * world;
+                      if (pop <= 0.05f) continue;
                       int h = lines.size() * 10 + 6;
 
                       g.pose().pushMatrix();
@@ -957,7 +959,8 @@ jobs:
           import org.spongepowered.asm.mixin.injection.Inject;
           import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-          @Mixin(GameRenderer.class)
+          // Priority tinggi supaya FOV dibaca setelah diubah mod zoom
+          @Mixin(value = GameRenderer.class, priority = 2000)
           public class GameRendererMixin {
               @Inject(method = "getFov", at = @At("RETURN"))
               private void vuzzy$fov(Camera camera, float partial, boolean useSetting, CallbackInfoReturnable<Float> cir) {
@@ -1171,7 +1174,7 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "vuzzyclient",
-            "version": "1.2.1",
+            "version": "1.4.0",
             "name": "Vuzzy Client",
             "environment": "client",
             "icon": "assets/vuzzyclient/icon.png",
@@ -1194,5 +1197,5 @@ jobs:
         run: gradle build --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: vuzzy-client-1.2.1
+          name: vuzzy-client-1.4.0-mc1.21.10
           path: build/libs/*.jar
