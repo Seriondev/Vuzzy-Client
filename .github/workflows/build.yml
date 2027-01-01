@@ -1,4 +1,4 @@
-name: Vizy Client v1.0.0
+name: Vizy Client v1.0.1
 on:
   push:
   workflow_dispatch:
@@ -17,7 +17,7 @@ jobs:
         run: |
           cat > 'build.gradle' <<'VIZY_EOF'
           plugins { id 'fabric-loom' version '1.11-SNAPSHOT' }
-          version = '1.0.0'
+          version = '1.0.1'
           group = 'id.vizko'
           base { archivesName = 'vizy-client' }
           dependencies {
@@ -550,26 +550,32 @@ jobs:
           cat > 'src/main/java/id/vizko/vizy/mixin/GlCommandEncoderMixin.java' <<'VIZY_EOF'
           package id.vizko.vizy.mixin;
 
-          import com.mojang.blaze3d.opengl.GlStateManager;
           import net.minecraft.client.Minecraft;
           import org.lwjgl.glfw.GLFW;
           import org.spongepowered.asm.mixin.Mixin;
           import org.spongepowered.asm.mixin.injection.At;
-          import org.spongepowered.asm.mixin.injection.Redirect;
+          import org.spongepowered.asm.mixin.injection.ModifyArg;
 
+          // Saat frame ditampilkan, tarik ukuran tujuan sampai memenuhi layar asli
           @Mixin(targets = "com.mojang.blaze3d.opengl.GlCommandEncoder")
           public class GlCommandEncoderMixin {
-              @Redirect(method = "presentTexture", at = @At(value = "INVOKE",
-                      target = "Lcom/mojang/blaze3d/opengl/GlStateManager;_glBlitFrameBuffer(IIIIIIIIII)V"))
-              private void vizy$stretch(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1, int mask, int filter) {
+              private static int vizy$real(int index, int fallback) {
                   int[] w = new int[1], h = new int[1];
                   GLFW.glfwGetFramebufferSize(Minecraft.getInstance().getWindow().handle(), w, h);
-                  if (w[0] > 0 && h[0] > 0 && (w[0] != sx1 || h[0] != sy1)) {
-                      dx1 = w[0];
-                      dy1 = h[0];
-                      filter = 9729; // GL_LINEAR
-                  }
-                  GlStateManager._glBlitFrameBuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter);
+                  int v = index == 0 ? w[0] : h[0];
+                  return v > 0 ? v : fallback;
+              }
+
+              @ModifyArg(method = "presentTexture", index = 8, at = @At(value = "INVOKE",
+                      target = "Lcom/mojang/blaze3d/opengl/DirectStateAccess;blitFrameBuffers(IIIIIIIIIIII)V"))
+              private int vizy$dstWidth(int width) {
+                  return vizy$real(0, width);
+              }
+
+              @ModifyArg(method = "presentTexture", index = 9, at = @At(value = "INVOKE",
+                      target = "Lcom/mojang/blaze3d/opengl/DirectStateAccess;blitFrameBuffers(IIIIIIIIIIII)V"))
+              private int vizy$dstHeight(int height) {
+                  return vizy$real(1, height);
               }
           }
           VIZY_EOF
@@ -671,7 +677,7 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "vizyclient",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "name": "Vizy Client",
             "environment": "client",
             "entrypoints": { "client": ["id.vizko.vizy.Vizy"] },
@@ -686,12 +692,12 @@ jobs:
             "package": "id.vizko.vizy.mixin",
             "compatibilityLevel": "JAVA_21",
             "client": ["WindowMixin", "GlCommandEncoderMixin", "GameRendererMixin", "LivingEntityRendererMixin", "CapeLayerMixin"],
-            "injectors": { "defaultRequire": 1 }
+            "injectors": { "defaultRequire": 0 }
           }
           VIZY_EOF
       - name: Build
         run: gradle build --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: vizy-client-1.0.0
+          name: vizy-client-1.0.1
           path: build/libs/*.jar
