@@ -1,4 +1,4 @@
-name: Vuzzy Client v1.1.0
+name: Vuzzy Client v1.2.1
 on:
   push:
   workflow_dispatch:
@@ -17,7 +17,7 @@ jobs:
         run: |
           cat > 'build.gradle' <<'VUZZY_EOF'
           plugins { id 'fabric-loom' version '1.11-SNAPSHOT' }
-          version = '1.1.0'
+          version = '1.2.1'
           group = 'id.vizko'
           base { archivesName = 'vuzzy-client' }
           dependencies {
@@ -158,6 +158,29 @@ jobs:
           }
           VUZZY_EOF
           mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/CamAnim.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
+
+          // t 0 = di kepala, 1 = jarak penuh orang ketiga
+          public final class CamAnim {
+              private static float t;
+              private static long last = System.nanoTime();
+              public static boolean hideHand;
+
+              public static float update(boolean thirdPerson) {
+                  long now = System.nanoTime();
+                  float step = Math.min(0.05f, (now - last) / 1e9f) / Math.max(0.05f, Config.I.camTime);
+                  last = now;
+                  t = thirdPerson ? Math.min(1f, t + step) : Math.max(0f, t - step);
+                  return t * t * (3f - 2f * t);
+              }
+
+              public static void restart() {
+                  t = 0;
+              }
+          }
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
           cat > 'src/main/java/id/vizko/vuzzy/CapePhysics.java' <<'VUZZY_EOF'
           package id.vizko.vuzzy;
 
@@ -272,6 +295,8 @@ jobs:
           public class Config {
               public boolean bubble = true, ghost = true, cape = true, stretch = false;
               public boolean glow = true, pulse = false, accountCape = false, capeBlack = false, walls = false;
+              public boolean camAnim = true, tabAnim = true, watermark = true;
+              public float camTime = 0.35f, tabTime = 0.25f, markSize = 1f;
               public float opacity = 0.35f, glowPower = 0.8f, glowSize = 1.0f, glowColor = 0;
               public float wave = 1.0f, soft = 0.5f, sway = 1.0f;
               public float bubbleY = 0.75f, bubbleX = 0f, bubbleScale = 1f, bubbleTime = 6f, bubbleRange = 16f, bounce = 1f;
@@ -461,6 +486,9 @@ jobs:
                       feature("Skin Transparan", 2, () -> c.ghost, v -> c.ghost = v);
                       feature("Wavey Cape", 3, () -> c.cape, v -> c.cape = v);
                       feature("Aspect Ratio", 4, () -> c.stretch, v -> { c.stretch = v; applyRatio(); });
+                      feature("Animasi Kamera F5", 5, () -> c.camAnim, v -> c.camAnim = v);
+                      feature("Animasi Tab List", 6, () -> c.tabAnim, v -> c.tabAnim = v);
+                      feature("Logo di Inventory", 7, () -> c.watermark, v -> c.watermark = v);
                   } else if (page == 1) {
                       slider("Tinggi posisi", -0.5f, 2f, () -> c.bubbleY, v -> c.bubbleY = v);
                       slider("Geser kiri/kanan", -2f, 2f, () -> c.bubbleX, v -> c.bubbleX = v);
@@ -482,6 +510,12 @@ jobs:
                       slider("Kekuatan gelombang", 0f, 2f, () -> c.wave, v -> c.wave = v);
                       slider("Kelenturan", 0f, 1f, () -> c.soft, v -> c.soft = v);
                       slider("Ayunan samping", 0f, 2f, () -> c.sway, v -> c.sway = v);
+                  } else if (page == 5) {
+                      slider("Durasi (detik)", 0.1f, 1f, () -> c.camTime, v -> c.camTime = v);
+                  } else if (page == 6) {
+                      slider("Durasi (detik)", 0.1f, 0.8f, () -> c.tabTime, v -> c.tabTime = v);
+                  } else if (page == 7) {
+                      slider("Ukuran logo", 0.5f, 2f, () -> c.markSize, v -> c.markSize = v);
                   } else {
                       float[] r = {1f, 5f / 4f, 4f / 3f, 16f / 10f, 16f / 9f, 21f / 9f};
                       choice(new String[]{"1:1", "5:4", "4:3", "16:10", "16:9", "21:9"}, () -> {
@@ -553,7 +587,7 @@ jobs:
 
                   Draw.round(g, left - 1, top - 1, W + 2, h + 2, 13, Draw.alpha(0x38FFFFFF, open));
                   Draw.round(g, left, top, W, h, 12, Draw.alpha(0xA6121420, open));
-                  String[] titles = {"Vuzzy Client", "Bubble Chat", "Skin Transparan", "Wavey Cape", "Aspect Ratio"};
+                  String[] titles = {"Vuzzy Client", "Bubble Chat", "Skin Transparan", "Wavey Cape", "Aspect Ratio", "Kamera F5", "Tab List", "Logo Inventory"};
                   if (page == 0) {
                       ResourceLocation logo = ResourceLocation.fromNamespaceAndPath("vuzzyclient", "icon.png");
                       g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, logo, left + 10, top + 8, 0f, 0f, 16, 16, 16, 16);
@@ -651,6 +685,34 @@ jobs:
           }
           VUZZY_EOF
           mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/TabAnim.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
+
+          // progress 0 = tersembunyi di atas layar, 1 = terbuka penuh
+          public final class TabAnim {
+              private static float progress;
+              private static long last = System.nanoTime();
+
+              public static boolean update(boolean down) {
+                  long now = System.nanoTime();
+                  float step = Math.min(0.1f, (now - last) / 1e9f) / Math.max(0.05f, Config.I.tabTime);
+                  last = now;
+                  if (!Config.I.tabAnim) {
+                      progress = down ? 1 : 0;
+                      return down;
+                  }
+                  progress = down ? Math.min(1, progress + step) : Math.max(0, progress - step);
+                  return progress > 0;
+              }
+
+              public static float hidden() {
+                  if (!Config.I.tabAnim) return 0;
+                  float u = 1 - progress;
+                  return u * u * u;
+              }
+          }
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
           cat > 'src/main/java/id/vizko/vuzzy/Vuzzy.java' <<'VUZZY_EOF'
           package id.vizko.vuzzy;
 
@@ -666,6 +728,7 @@ jobs:
           import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
           import net.minecraft.client.KeyMapping;
           import net.minecraft.client.gui.screens.TitleScreen;
+          import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
           import net.minecraft.resources.ResourceLocation;
           import org.lwjgl.glfw.GLFW;
 
@@ -681,6 +744,9 @@ jobs:
                   });
 
                   ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> {
+                      if (screen instanceof AbstractContainerScreen<?>) {
+                          ScreenEvents.afterRender(screen).register((s, g, mx, my, dt) -> Watermark.render(g));
+                      }
                       if (screen instanceof TitleScreen) {
                           ScreenKeyboardEvents.afterKeyPress(screen).register((s, event) -> {
                               if (event.key() == GLFW.GLFW_KEY_RIGHT_SHIFT) mc.setScreen(new MenuScreen(s));
@@ -701,6 +767,95 @@ jobs:
               @SuppressWarnings({"unchecked", "rawtypes"})
               private static void register(LivingEntityFeatureRendererRegistrationCallback.RegistrationHelper helper, GlowLayer layer) {
                   helper.register(layer);
+              }
+          }
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/Watermark.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
+
+          import net.minecraft.ChatFormatting;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.renderer.RenderPipelines;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.resources.ResourceLocation;
+
+          public final class Watermark {
+              private static final ResourceLocation MARK = ResourceLocation.fromNamespaceAndPath("vuzzyclient", "mark.png");
+
+              static void render(GuiGraphics g) {
+                  if (!Config.I.watermark) return;
+                  Minecraft mc = Minecraft.getInstance();
+                  Component text = Component.literal("VUZZY ").withStyle(ChatFormatting.BOLD)
+                          .append(Component.literal("CLIENT"));
+                  float s = Config.I.markSize;
+                  int w = 18 + 5 + mc.font.width(text);
+
+                  g.pose().pushMatrix();
+                  g.pose().translate(g.guiWidth() - 8, g.guiHeight() - 8);
+                  g.pose().scale(s, s);
+                  g.blit(RenderPipelines.GUI_TEXTURED, MARK, -w, -18, 0f, 0f, 18, 18, 18, 18);
+                  g.drawString(mc.font, text, -w + 23, -13, 0xFFFFFFFF);
+                  g.pose().popMatrix();
+              }
+          }
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy/mixin'
+          cat > 'src/main/java/id/vizko/vuzzy/mixin/CameraMixin.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy.mixin;
+
+          import id.vizko.vuzzy.CamAnim;
+          import id.vizko.vuzzy.Config;
+          import net.minecraft.client.Camera;
+          import net.minecraft.client.CameraType;
+          import net.minecraft.client.Minecraft;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.Shadow;
+          import org.spongepowered.asm.mixin.Unique;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+          @Mixin(Camera.class)
+          public abstract class CameraMixin {
+              @Shadow private boolean detached;
+              @Shadow protected abstract void move(float forward, float up, float left);
+              @Shadow protected abstract void setRotation(float yaw, float pitch);
+              @Shadow public abstract float getXRot();
+              @Shadow public abstract float getYRot();
+
+              @Unique private float vuzzy$max = 4f;
+              @Unique private CameraType vuzzy$third = CameraType.THIRD_PERSON_BACK;
+
+              @Inject(method = "getMaxZoom", at = @At("RETURN"))
+              private void vuzzy$remember(float distance, CallbackInfoReturnable<Float> cir) {
+                  vuzzy$max = cir.getReturnValueF();
+              }
+
+              @Inject(method = "setup", at = @At("TAIL"))
+              private void vuzzy$smooth(CallbackInfo ci) {
+                  CamAnim.hideHand = false;
+                  if (!Config.I.camAnim) return;
+                  CameraType type = Minecraft.getInstance().options.getCameraType();
+                  boolean third = !type.isFirstPerson();
+                  if (third) {
+                      if (type != vuzzy$third) CamAnim.restart();
+                      vuzzy$third = type;
+                  }
+                  float k = CamAnim.update(third);
+                  float distance = vuzzy$max * k;
+                  if (third) {
+                      move(vuzzy$max - distance, 0f, 0f);
+                      detached = distance > 0.6f;
+                  } else if (distance > 0.6f) {
+                      // Kembali ke first person: mundur dulu, lalu meluncur masuk ke kepala
+                      if (vuzzy$third == CameraType.THIRD_PERSON_FRONT) setRotation(getYRot() + 180f, -getXRot());
+                      move(-distance, 0f, 0f);
+                      detached = true;
+                      CamAnim.hideHand = true;
+                  }
               }
           }
           VUZZY_EOF
@@ -844,6 +999,46 @@ jobs:
           }
           VUZZY_EOF
           mkdir -p 'src/main/java/id/vizko/vuzzy/mixin'
+          cat > 'src/main/java/id/vizko/vuzzy/mixin/GuiMixin.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy.mixin;
+
+          import id.vizko.vuzzy.TabAnim;
+          import net.minecraft.client.KeyMapping;
+          import net.minecraft.client.gui.Gui;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Redirect;
+
+          // Tab list tetap digambar sampai animasi tutupnya selesai
+          @Mixin(Gui.class)
+          public class GuiMixin {
+              @Redirect(method = "renderTabList", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/KeyMapping;isDown()Z"))
+              private boolean vuzzy$keepTab(KeyMapping key) {
+                  return TabAnim.update(key.isDown());
+              }
+          }
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy/mixin'
+          cat > 'src/main/java/id/vizko/vuzzy/mixin/HandMixin.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy.mixin;
+
+          import id.vizko.vuzzy.CamAnim;
+          import net.minecraft.client.renderer.GameRenderer;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+          // Tangan first person disembunyikan selama kamera masih di luar kepala
+          @Mixin(GameRenderer.class)
+          public class HandMixin {
+              @Inject(method = "renderItemInHand", at = @At("HEAD"), cancellable = true)
+              private void vuzzy$hand(CallbackInfo ci) {
+                  if (CamAnim.hideHand) ci.cancel();
+              }
+          }
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy/mixin'
           cat > 'src/main/java/id/vizko/vuzzy/mixin/LivingEntityRendererMixin.java' <<'VUZZY_EOF'
           package id.vizko.vuzzy.mixin;
 
@@ -879,6 +1074,37 @@ jobs:
               @Inject(method = "getModelTint", at = @At("HEAD"), cancellable = true)
               private void vuzzy$tint(LivingEntityRenderState state, CallbackInfoReturnable<Integer> cir) {
                   if (vuzzy$self(state)) cir.setReturnValue(((int) (Config.I.opacity * 255) << 24) | 0xFFFFFF);
+              }
+          }
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy/mixin'
+          cat > 'src/main/java/id/vizko/vuzzy/mixin/PlayerTabOverlayMixin.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy.mixin;
+
+          import id.vizko.vuzzy.TabAnim;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.components.PlayerTabOverlay;
+          import net.minecraft.world.scores.Objective;
+          import net.minecraft.world.scores.Scoreboard;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+          @Mixin(PlayerTabOverlay.class)
+          public class PlayerTabOverlayMixin {
+              @Inject(method = "render", at = @At("HEAD"))
+              private void vuzzy$push(GuiGraphics g, int width, Scoreboard board, Objective objective, CallbackInfo ci) {
+                  int players = Minecraft.getInstance().getConnection() == null ? 1
+                          : Math.min(20, Minecraft.getInstance().getConnection().getListedOnlinePlayers().size());
+                  g.pose().pushMatrix();
+                  g.pose().translate(0f, -TabAnim.hidden() * (players * 9 + 70));
+              }
+
+              @Inject(method = "render", at = @At("RETURN"))
+              private void vuzzy$pop(GuiGraphics g, int width, Scoreboard board, Objective objective, CallbackInfo ci) {
+                  g.pose().popMatrix();
               }
           }
           VUZZY_EOF
@@ -938,12 +1164,14 @@ jobs:
           VUZZY_EOF
           mkdir -p 'src/main/resources/assets/vuzzyclient'
           echo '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' | base64 -d > 'src/main/resources/assets/vuzzyclient/icon.png'
+          mkdir -p 'src/main/resources/assets/vuzzyclient'
+          echo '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' | base64 -d > 'src/main/resources/assets/vuzzyclient/mark.png'
           mkdir -p 'src/main/resources'
           cat > 'src/main/resources/fabric.mod.json' <<'VUZZY_EOF'
           {
             "schemaVersion": 1,
             "id": "vuzzyclient",
-            "version": "1.1.0",
+            "version": "1.2.1",
             "name": "Vuzzy Client",
             "environment": "client",
             "icon": "assets/vuzzyclient/icon.png",
@@ -958,7 +1186,7 @@ jobs:
             "required": true,
             "package": "id.vizko.vuzzy.mixin",
             "compatibilityLevel": "JAVA_21",
-            "client": ["WindowMixin", "GlCommandEncoderMixin", "GameRendererMixin", "LivingEntityRendererMixin", "CapeLayerMixin"],
+            "client": ["WindowMixin", "GlCommandEncoderMixin", "GameRendererMixin", "LivingEntityRendererMixin", "CapeLayerMixin", "CameraMixin", "HandMixin", "GuiMixin", "PlayerTabOverlayMixin"],
             "injectors": { "defaultRequire": 0 }
           }
           VUZZY_EOF
@@ -966,5 +1194,5 @@ jobs:
         run: gradle build --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: vuzzy-client-1.1.0
+          name: vuzzy-client-1.2.1
           path: build/libs/*.jar
