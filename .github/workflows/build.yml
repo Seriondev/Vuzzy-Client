@@ -1,4 +1,4 @@
-name: Vuzzy Client v1.6.0 MC 1.21.10
+name: Vuzzy Client v1.8.0 MC 1.21.10
 on:
   push:
   workflow_dispatch:
@@ -17,7 +17,7 @@ jobs:
         run: |
           cat > 'build.gradle' <<'VUZZY_EOF'
           plugins { id 'fabric-loom' version '1.11-SNAPSHOT' }
-          version = '1.6.0'
+          version = '1.8.0'
           group = 'id.vizko'
           base { archivesName = 'vuzzy-client' }
           dependencies {
@@ -478,6 +478,8 @@ jobs:
               public boolean glow = true, pulse = false, accountCape = false, capeBlack = false, walls = false;
               public boolean camAnim = true, tabAnim = true, watermark = true;
               public float camTime = 0.35f, tabTime = 0.25f, markSize = 1f;
+              public boolean waypoints = true, wpDistance = true, wpInitial = true, wpLookName = true;
+              public float wpSize = 1f, wpOpacity = 0.55f, wpMax = 5000f;
               public int ringColor = 1, starColor = 5, haloColor = 5;
               public float ringSize = 1.2f, starCount = 3f, starSpeed = 1f, starRadius = 0.8f, haloHeight = 0.35f, haloSize = 0.35f;
               public float opacity = 0.35f, glowPower = 0.8f, glowSize = 1.0f, glowColor = 0;
@@ -559,11 +561,12 @@ jobs:
               private static final int W = 270, ROW = 18, HEAD = 32;
               private static final int ACCENT = 0xFF6C8CFF;
 
-              private enum Kind { FEATURE, TOGGLE, SLIDER, CHOICE, COLOR }
+              private enum Kind { FEATURE, TOGGLE, SLIDER, CHOICE, COLOR, ACTION, KEY }
 
               private static class Row {
                   Kind kind; String name; int page;
                   BooleanSupplier get; Consumer<Boolean> set; float anim;
+                  net.minecraft.client.KeyMapping key;
                   Supplier<Float> val; Consumer<Float> setVal; float min, max;
                   String[] options; IntSupplier sel; IntConsumer pick;
                   Runnable release;
@@ -572,7 +575,7 @@ jobs:
               private final Screen parent;
               private final List<Row> rows = new ArrayList<>();
               private int page = 0;
-              private Row dragging;
+              private Row dragging, listening;
               private float open = 0, slide = 1;
               private long last = System.nanoTime();
 
@@ -588,11 +591,17 @@ jobs:
                   if (page == 0) {
                       feature("Bubble Chat", 1, () -> c.bubble, v -> c.bubble = v);
                       feature("Aura Effect", 2, () -> c.aura, v -> c.aura = v);
+                      feature("Waypoint", 11, () -> c.waypoints, v -> c.waypoints = v);
                       feature("Wavey Cape", 3, () -> c.cape, v -> c.cape = v);
                       feature("Aspect Ratio", 4, () -> c.stretch, v -> { c.stretch = v; applyRatio(); });
                       feature("Animasi Kamera F5", 5, () -> c.camAnim, v -> c.camAnim = v);
                       feature("Animasi Tab List", 6, () -> c.tabAnim, v -> c.tabAnim = v);
                       feature("Logo di Inventory", 7, () -> c.watermark, v -> c.watermark = v);
+                      Row keys = add(Kind.ACTION, "Ganti keybind");
+                      keys.release = () -> go(12);
+                  } else if (page == 12) {
+                      keybind("Buka menu", Vuzzy.OPEN);
+                      keybind("Waypoint", Vuzzy.WAYPOINT);
                   } else if (page == 1) {
                       slider("Tinggi posisi", -0.5f, 2f, () -> c.bubbleY, v -> c.bubbleY = v);
                       slider("Geser kiri/kanan", -2f, 2f, () -> c.bubbleX, v -> c.bubbleX = v);
@@ -606,6 +615,15 @@ jobs:
                       feature("Bintang Mengitari", 9, () -> c.stars, v -> c.stars = v);
                       feature("Halo Kepala", 10, () -> c.halo, v -> c.halo = v);
                       slider("Intensitas glow", 0.1f, 1f, () -> c.glowPower, v -> c.glowPower = v);
+                  } else if (page == 11) {
+                      Row a = add(Kind.ACTION, "Kelola waypoint (tombol B)");
+                      a.release = () -> { if (minecraft.level != null) minecraft.setScreen(new WaypointScreen(this)); };
+                      slider("Ukuran", 0.5f, 2f, () -> c.wpSize, v -> c.wpSize = v);
+                      slider("Kepekatan kaca", 0.15f, 0.9f, () -> c.wpOpacity, v -> c.wpOpacity = v);
+                      slider("Jarak tampil maks", 100f, 10000f, () -> c.wpMax, v -> c.wpMax = v);
+                      toggle("Tampilkan jarak", () -> c.wpDistance, v -> c.wpDistance = v);
+                      toggle("Tampilkan inisial", () -> c.wpInitial, v -> c.wpInitial = v);
+                      toggle("Nama penuh saat dibidik", () -> c.wpLookName, v -> c.wpLookName = v);
                   } else if (page == 8) {
                       colors(() -> c.ringColor, i -> c.ringColor = i);
                       slider("Ukuran lingkaran", 0.5f, 3f, () -> c.ringSize, v -> c.ringSize = v);
@@ -645,6 +663,10 @@ jobs:
                   Row r = add(Kind.COLOR, "Warna"); r.sel = sel; r.pick = pick;
               }
 
+              private void keybind(String n, net.minecraft.client.KeyMapping key) {
+                  Row r = add(Kind.KEY, n); r.key = key;
+              }
+
               private Row add(Kind k, String name) {
                   Row r = new Row(); r.kind = k; r.name = name; rows.add(r); return r;
               }
@@ -666,9 +688,9 @@ jobs:
                   Row r = add(Kind.CHOICE, ""); r.options = options; r.sel = sel; r.pick = pick;
               }
 
-              private int back() { return page >= 8 ? 2 : 0; }
+              private int back() { return page >= 8 && page <= 10 ? 2 : 0; }
 
-              private void go(int p) { page = p; slide = 0; dragging = null; build(); }
+              private void go(int p) { page = p; slide = 0; dragging = null; listening = null; build(); }
 
               private void applyRatio() {
                   ((AspectAccess) (Object) minecraft.getWindow()).vuzzy$apply();
@@ -706,7 +728,7 @@ jobs:
                   g.pose().translate(-width / 2f, -height / 2f);
 
                   Draw.glass(g, left, top, W, h, 14, Draw.alpha(0x70202436, open));
-                  String[] titles = {"Vuzzy Client", "Bubble Chat", "Aura Effect", "Wavey Cape", "Aspect Ratio", "Kamera F5", "Tab List", "Logo Inventory", "Lingkaran Lompat", "Bintang Mengitari", "Halo Kepala"};
+                  String[] titles = {"Vuzzy Client", "Bubble Chat", "Aura Effect", "Wavey Cape", "Aspect Ratio", "Kamera F5", "Tab List", "Logo Inventory", "Lingkaran Lompat", "Bintang Mengitari", "Halo Kepala", "Waypoint", "Keybind"};
                   if (page == 0) {
                       ResourceLocation logo = ResourceLocation.fromNamespaceAndPath("vuzzyclient", "icon.png");
                       g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, logo, left + 10, top + 8, 0f, 0f, 16, 16, 16, 16);
@@ -722,7 +744,15 @@ jobs:
                       int x = left + off;
                       boolean hover = localX(mx) >= left && localX(mx) <= left + W && localY(my) >= y && localY(my) < y + ROW;
                       Draw.round(g, left + 6, y, W - 12, ROW - 1, 7, hover ? 0x28FFFFFF : 0x12FFFFFF);
-                      if (r.kind == Kind.CHOICE) {
+                      if (r.kind == Kind.KEY) {
+                          g.drawString(font, r.name, x + 12, y + 5, 0xFFFFFFFF);
+                          String text = listening == r ? "Tekan tombol..." : r.key.getTranslatedKeyMessage().getString();
+                          Draw.glass(g, x + W - 110, y + 1, 98, 15, 7, listening == r ? 0xB06C8CFF : 0x28FFFFFF);
+                          g.drawCenteredString(font, font.plainSubstrByWidth(text, 92), x + W - 61, y + 5, 0xFFFFFFFF);
+                      } else if (r.kind == Kind.ACTION) {
+                          Draw.glass(g, x + 10, y + 1, W - 20, 15, 7, 0x906C8CFF);
+                          g.drawCenteredString(font, r.name, x + W / 2, y + 5, 0xFFFFFFFF);
+                      } else if (r.kind == Kind.CHOICE) {
                           int cw = (W - 20) / r.options.length;
                           for (int i = 0; i < r.options.length; i++) {
                               int bx = x + 10 + i * cw;
@@ -771,7 +801,11 @@ jobs:
                   Row r = rows.get(i);
                   if (r.kind == Kind.FEATURE && (e.button() == 1 || x > left + W - 28)) { go(r.page); return true; }
                   if (e.button() != 0) return false;
-                  if (r.kind == Kind.CHOICE) {
+                  if (r.kind == Kind.KEY) {
+                      listening = r;
+                  } else if (r.kind == Kind.ACTION) {
+                      r.release.run();
+                  } else if (r.kind == Kind.CHOICE) {
                       int cw = (W - 20) / r.options.length;
                       int n = (int) Math.floor((x - left - 10) / cw);
                       if (n >= 0 && n < r.options.length) r.pick.accept(n);
@@ -802,6 +836,18 @@ jobs:
               public boolean mouseReleased(MouseButtonEvent e) {
                   if (dragging != null && dragging.release != null) dragging.release.run();
                   dragging = null;
+                  return true;
+              }
+
+              // Esc mengosongkan tombol, tombol lain langsung dipakai
+              @Override
+              public boolean keyPressed(net.minecraft.client.input.KeyEvent e) {
+                  if (listening == null) return super.keyPressed(e);
+                  listening.key.setKey(e.key() == 256 ? com.mojang.blaze3d.platform.InputConstants.UNKNOWN
+                          : com.mojang.blaze3d.platform.InputConstants.getKey(e));
+                  net.minecraft.client.KeyMapping.resetMapping();
+                  minecraft.options.save();
+                  listening = null;
                   return true;
               }
 
@@ -861,10 +907,12 @@ jobs:
           import org.lwjgl.glfw.GLFW;
 
           public class Vuzzy implements ClientModInitializer {
+              public static KeyMapping OPEN, WAYPOINT;
+
               @Override
               public void onInitializeClient() {
                   KeyMapping.Category cat = KeyMapping.Category.register(ResourceLocation.fromNamespaceAndPath("vuzzyclient", "main"));
-                  KeyMapping open = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                  KeyMapping open = OPEN = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                           "key.vuzzyclient.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, cat));
 
                   ClientTickEvents.END_CLIENT_TICK.register(mc -> {
@@ -877,10 +925,17 @@ jobs:
                       }
                       if (screen instanceof TitleScreen) {
                           ScreenKeyboardEvents.afterKeyPress(screen).register((s, event) -> {
-                              if (event.key() == GLFW.GLFW_KEY_RIGHT_SHIFT) mc.setScreen(new MenuScreen(s));
+                              if (open.matches(event)) mc.setScreen(new MenuScreen(s));
                           });
                       }
                   });
+
+                  KeyMapping points = WAYPOINT = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                          "key.vuzzyclient.waypoint", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_B, cat));
+                  ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+                      while (points.consumeClick()) if (mc.screen == null && mc.level != null) mc.setScreen(new WaypointScreen(null));
+                  });
+                  HudElementRegistry.addLast(ResourceLocation.fromNamespaceAndPath("vuzzyclient", "waypoints"), Waypoints::render);
 
                   Aura.register();
                   Bubbles.register();
@@ -916,6 +971,247 @@ jobs:
                   g.blit(RenderPipelines.GUI_TEXTURED, MARK, -w, -18, 0f, 0f, 18, 18, 18, 18);
                   g.drawString(mc.font, text, -w + 23, -13, 0xFFFFFFFF);
                   g.pose().popMatrix();
+              }
+          }
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/WaypointScreen.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
+
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.components.EditBox;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.client.input.MouseButtonEvent;
+          import net.minecraft.network.chat.Component;
+          import java.util.List;
+
+          public class WaypointScreen extends Screen {
+              private static final int W = 270, H = 176, PER = 5;
+              private final Screen parent;
+              private EditBox name;
+              private String typed = "";
+              private int page = 0;
+
+              public WaypointScreen(Screen parent) {
+                  super(Component.literal("Waypoint"));
+                  this.parent = parent;
+              }
+
+              private int left() { return (width - W) / 2; }
+              private int top() { return (height - H) / 2; }
+
+              @Override
+              protected void init() {
+                  name = new EditBox(font, left() + 16, top() + 30, 160, 12, Component.literal("Nama"));
+                  name.setBordered(false);
+                  name.setMaxLength(24);
+                  name.setHint(Component.literal("Nama waypoint..."));
+                  name.setValue(typed);
+                  name.setResponder(s -> typed = s);
+                  addRenderableWidget(name);
+              }
+
+              @Override
+              public void renderBackground(GuiGraphics g, int mx, int my, float dt) {
+                  renderBlurredBackground(g);
+                  int l = left(), t = top();
+                  Draw.glass(g, l, t, W, H, 14, 0x80202436);
+                  Draw.glass(g, l + 10, t + 24, 172, 18, 8, 0x30FFFFFF);
+                  Draw.glass(g, l + 188, t + 24, 72, 18, 8, 0xB06C8CFF);
+              }
+
+              @Override
+              public void render(GuiGraphics g, int mx, int my, float dt) {
+                  super.render(g, mx, my, dt);
+                  int l = left(), t = top();
+                  g.drawString(font, "Waypoint", l + 12, t + 10, 0xFFFFFFFF);
+                  g.drawCenteredString(font, "+ Di sini", l + 224, t + 29, 0xFFFFFFFF);
+
+                  List<Waypoints.Point> list = Waypoints.here();
+                  page = Math.max(0, Math.min(page, (list.size() - 1) / PER));
+                  for (int i = 0; i < PER && page * PER + i < list.size(); i++) {
+                      Waypoints.Point p = list.get(page * PER + i);
+                      int y = t + 48 + i * 20;
+                      Draw.round(g, l + 10, y, W - 20, 18, 7, 0x16FFFFFF);
+                      Draw.round(g, l + 16, y + 4, 10, 10, 5, 0xFF000000 | Aura.color(p.color));
+                      g.drawString(font, font.plainSubstrByWidth(p.name, 72), l + 32, y + 5, 0xFFFFFFFF);
+                      g.drawString(font, p.x + " " + p.y + " " + p.z, l + 108, y + 5, 0xFFAAB0C8);
+                      Draw.glass(g, l + 208, y + 2, 28, 14, 6, p.visible ? 0xB06C8CFF : 0x20FFFFFF);
+                      g.drawCenteredString(font, p.visible ? "ON" : "OFF", l + 222, y + 5, 0xFFFFFFFF);
+                      Draw.glass(g, l + 240, y + 2, 16, 14, 6, 0x90FF5566);
+                      g.drawCenteredString(font, "x", l + 248, y + 4, 0xFFFFFFFF);
+                  }
+                  if (list.isEmpty()) g.drawCenteredString(font, "Belum ada waypoint di sini", l + W / 2, t + 90, 0xFFAAB0C8);
+                  g.drawCenteredString(font, "<   " + (page + 1) + "/" + Math.max(1, (list.size() + PER - 1) / PER) + "   >",
+                          l + W / 2, t + H - 20, 0xFFFFFFFF);
+              }
+
+              @Override
+              public boolean mouseClicked(MouseButtonEvent e, boolean dbl) {
+                  double x = e.x() - left(), y = e.y() - top();
+                  if (e.button() == 0) {
+                      if (x >= 188 && x <= 260 && y >= 24 && y <= 42) {
+                          Waypoints.add(typed);
+                          typed = "";
+                          name.setValue("");
+                          return true;
+                      }
+                      if (y >= H - 26 && y <= H - 6 && x > 60 && x < W - 60) {
+                          page += x < W / 2.0 ? -1 : 1;
+                          return true;
+                      }
+                      List<Waypoints.Point> list = Waypoints.here();
+                      int i = (int) Math.floor((y - 48) / 20);
+                      if (i >= 0 && i < PER && page * PER + i < list.size()) {
+                          Waypoints.Point p = list.get(page * PER + i);
+                          if (x >= 14 && x <= 28) p.color = (p.color + 1) % (Aura.COLORS.length + 1);
+                          else if (x >= 208 && x <= 236) p.visible = !p.visible;
+                          else if (x >= 240 && x <= 256) Waypoints.remove(p);
+                          Waypoints.save();
+                          return true;
+                      }
+                  }
+                  return super.mouseClicked(e, dbl);
+              }
+
+              @Override
+              public void onClose() { minecraft.setScreen(parent); }
+
+              @Override
+              public boolean isPauseScreen() { return false; }
+          }
+          VUZZY_EOF
+          mkdir -p 'src/main/java/id/vizko/vuzzy'
+          cat > 'src/main/java/id/vizko/vuzzy/Waypoints.java' <<'VUZZY_EOF'
+          package id.vizko.vuzzy;
+
+          import com.google.gson.Gson;
+          import com.google.gson.reflect.TypeToken;
+          import net.fabricmc.loader.api.FabricLoader;
+          import net.minecraft.client.Camera;
+          import net.minecraft.client.DeltaTracker;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.world.phys.Vec3;
+          import org.joml.Quaternionf;
+          import org.joml.Vector3f;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public final class Waypoints {
+              public static final class Point {
+                  public String name, world, dimension;
+                  public int x, y, z, color;
+                  public boolean visible = true;
+              }
+
+              private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("vuzzyclient-waypoints.json");
+              private static final List<Point> ALL = load();
+
+              private static List<Point> load() {
+                  try {
+                      List<Point> list = new Gson().fromJson(Files.readString(FILE), new TypeToken<ArrayList<Point>>() {}.getType());
+                      if (list != null) return list;
+                  } catch (Exception ignored) {}
+                  return new ArrayList<>();
+              }
+
+              public static void save() {
+                  try { Files.writeString(FILE, new Gson().toJson(ALL)); } catch (Exception ignored) {}
+              }
+
+              private static String world() {
+                  Minecraft mc = Minecraft.getInstance();
+                  if (mc.getCurrentServer() != null) return "server:" + mc.getCurrentServer().ip;
+                  if (mc.getSingleplayerServer() != null) return "world:" + mc.getSingleplayerServer().getWorldData().getLevelName();
+                  return "lain";
+              }
+
+              private static String dimension() {
+                  return Minecraft.getInstance().level.dimension().location().toString();
+              }
+
+              public static List<Point> here() {
+                  List<Point> out = new ArrayList<>();
+                  if (Minecraft.getInstance().level == null) return out;
+                  String w = world(), d = dimension();
+                  for (Point p : ALL) if (w.equals(p.world) && d.equals(p.dimension)) out.add(p);
+                  return out;
+              }
+
+              public static void add(String name) {
+                  Minecraft mc = Minecraft.getInstance();
+                  if (mc.player == null) return;
+                  Point p = new Point();
+                  p.name = name.isBlank() ? "Titik " + (here().size() + 1) : name.trim();
+                  p.world = world();
+                  p.dimension = dimension();
+                  p.x = mc.player.getBlockX();
+                  p.y = mc.player.getBlockY();
+                  p.z = mc.player.getBlockZ();
+                  p.color = 1 + ALL.size() % (Aura.COLORS.length - 1);
+                  ALL.add(p);
+                  save();
+              }
+
+              public static void remove(Point p) {
+                  ALL.remove(p);
+                  save();
+              }
+
+              private static String initials(String name) {
+                  StringBuilder b = new StringBuilder();
+                  for (String word : name.trim().split("\\s+")) {
+                      if (!word.isEmpty() && b.length() < 3) b.appendCodePoint(Character.toUpperCase(word.codePointAt(0)));
+                  }
+                  return b.toString();
+              }
+
+              static void render(GuiGraphics g, DeltaTracker delta) {
+                  Minecraft mc = Minecraft.getInstance();
+                  Config c = Config.I;
+                  if (!c.waypoints || mc.level == null || mc.player == null) return;
+
+                  Camera cam = mc.gameRenderer.getMainCamera();
+                  Quaternionf inv = new Quaternionf(cam.rotation()).conjugate();
+                  double focal = (g.guiHeight() / 2.0) / Math.tan(Math.toRadians(Bubbles.fov) / 2.0);
+
+                  for (Point p : here()) {
+                      if (!p.visible) continue;
+                      Vec3 rel = new Vec3(p.x + 0.5, p.y + 1.5, p.z + 0.5).subtract(cam.getPosition());
+                      double dist = rel.length();
+                      if (dist > c.wpMax) continue;
+                      Vector3f v = new Vector3f((float) rel.x, (float) rel.y, (float) rel.z).rotate(inv);
+                      if (v.z > -0.1f) continue;
+                      double sx = g.guiWidth() / 2.0 + v.x / -v.z * focal;
+                      double sy = g.guiHeight() / 2.0 - v.y / -v.z * focal;
+                      if (sx < -40 || sx > g.guiWidth() + 40 || sy < -20 || sy > g.guiHeight() + 20) continue;
+
+                      // Skala perspektif: zoom membuatnya ikut membesar, tapi yang jauh tetap terbaca
+                      float scale = (float) (focal * 0.025 / Math.max(6.0, Math.min(11.0, dist)));
+                      scale = Math.max(0.5f, Math.min(2.2f, scale)) * c.wpSize;
+
+                      boolean looking = Math.abs(sx - g.guiWidth() / 2.0) < 24 && Math.abs(sy - g.guiHeight() / 2.0) < 24;
+                      String label = looking && c.wpLookName ? p.name : c.wpInitial ? initials(p.name) : "";
+                      String far = !c.wpDistance ? "" : dist >= 1000 ? String.format("%.1fkm", dist / 1000) : (int) dist + "m";
+
+                      int lw = label.isEmpty() ? 0 : mc.font.width(label) + 4;
+                      int fw = far.isEmpty() ? 0 : mc.font.width(far) + 4;
+                      int w = 14 + lw + fw;
+                      int tint = ((int) (c.wpOpacity * 255) << 24) | 0x1A1E2E;
+
+                      g.pose().pushMatrix();
+                      g.pose().translate((float) sx, (float) sy);
+                      g.pose().scale(scale, scale);
+                      int x = -w / 2;
+                      Draw.glass(g, x, -7, w, 14, 7, tint);
+                      Draw.round(g, x + 4, -3, 6, 6, 3, 0xFF000000 | Aura.color(p.color));
+                      if (lw > 0) g.drawString(mc.font, label, x + 13, -4, 0xFFFFFFFF);
+                      if (fw > 0) g.drawString(mc.font, far, x + 13 + lw, -4, 0xFFB8C0D8);
+                      g.pose().popMatrix();
+                  }
               }
           }
           VUZZY_EOF
@@ -1260,6 +1556,22 @@ jobs:
           VUZZY_EOF
           mkdir -p 'src/main/resources/assets/vuzzyclient'
           echo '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' | base64 -d > 'src/main/resources/assets/vuzzyclient/icon.png'
+          mkdir -p 'src/main/resources/assets/vuzzyclient/lang'
+          cat > 'src/main/resources/assets/vuzzyclient/lang/en_us.json' <<'VUZZY_EOF'
+          {
+            "key.category.vuzzyclient.main": "Vuzzy Client",
+            "key.vuzzyclient.menu": "Buka menu Vuzzy",
+            "key.vuzzyclient.waypoint": "Buka waypoint"
+          }
+          VUZZY_EOF
+          mkdir -p 'src/main/resources/assets/vuzzyclient/lang'
+          cat > 'src/main/resources/assets/vuzzyclient/lang/id_id.json' <<'VUZZY_EOF'
+          {
+            "key.category.vuzzyclient.main": "Vuzzy Client",
+            "key.vuzzyclient.menu": "Buka menu Vuzzy",
+            "key.vuzzyclient.waypoint": "Buka waypoint"
+          }
+          VUZZY_EOF
           mkdir -p 'src/main/resources/assets/vuzzyclient'
           echo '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' | base64 -d > 'src/main/resources/assets/vuzzyclient/mark.png'
           mkdir -p 'src/main/resources'
@@ -1267,7 +1579,7 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "vuzzyclient",
-            "version": "1.6.0",
+            "version": "1.8.0",
             "name": "Vuzzy Client",
             "environment": "client",
             "icon": "assets/vuzzyclient/icon.png",
@@ -1290,5 +1602,5 @@ jobs:
         run: gradle build --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: vuzzy-client-1.6.0-mc1.21.10
+          name: vuzzy-client-1.8.0-mc1.21.10
           path: build/libs/*.jar
